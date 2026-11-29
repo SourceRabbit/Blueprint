@@ -12,7 +12,7 @@ This manual describes the consumer API available in this repository. Examples ta
 
 - [Getting Started](GettingStarted.md): install Blueprint from NuGet or use the DLL and PDB from the latest GitHub release.
 
-## Entities
+## Blueprint Entities
 
 - [BlueprintEntity](Entitites-BlueprintEntity.md) describes the entity contract, inherited properties, and shared Entity API.
   - [BlueprintEntityDB](Entitites-BlueprintEntityDB.md) reads from and writes to SQL.
@@ -37,7 +37,7 @@ This manual describes the consumer API available in this repository. Examples ta
 - Tutorials
   - [EShop - Checkout Tutorial](Database-EShopCheckoutTutorial.md): create a website user, add an iPhone to the basket, and complete checkout with a transaction that saves the order, reduces stock, and clears the basket.
 
-## File System
+## Blueprint File System
 
 - [BlueprintFileSystem](FileSystem-BlueprintFileSystem.md) defines the shared file and directory operations and resolves public URLs.
   - [LocalFileSystem](FileSystem-LocalFileSystem.md) stores files on disk under a configured directory.
@@ -47,7 +47,7 @@ This manual describes the consumer API available in this repository. Examples ta
 
 - [Background Tasks](BackgroundTasks.md): register work, use interval or daily schedules, and control execution.
 
-## Email
+## Blueprint Email
 
 - **Messages**
   - [BlueprintEmail](Email-BlueprintEmail.md) describes the sender address, recipients, subject, and body of a message.
@@ -56,7 +56,7 @@ This manual describes the consumer API available in this repository. Examples ta
   - [BlueprintEmailSender](Email-BlueprintEmailSender.md) defines the shared methods for synchronous and asynchronous email submission.
   - [SMTPEmailSender](Email-SMTPEmailSender.md) covers SMTP connection settings, authentication, and sending an invoice by email.
 
-## Log
+## Blueprint Log
 
 - [BlueprintLog](Log-BlueprintLog.md): understand the abstract `BlueprintLog` API, log levels, results, and available or planned implementations.
   - [SqlLog](Log-SqlLog.md): log provider for Microsoft SQL Server.
