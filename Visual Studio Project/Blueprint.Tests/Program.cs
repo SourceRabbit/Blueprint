@@ -14,6 +14,12 @@ namespace Blueprint.Tests
         /// <returns>Zero on success or one on failure.</returns>
         private static int Main(string[] args)
         {
+            if (args.Contains("--local-file-system"))
+            {
+                new FileSystem.LocalFileSystemTest().RunTest();
+                return 0;
+            }
+
             if (args.Contains("--smtp-email"))
             {
                 Email.SMTPEmailSenderTest test = new Email.SMTPEmailSenderTest();

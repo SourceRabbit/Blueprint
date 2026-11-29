@@ -37,6 +37,25 @@ This manual describes the consumer API available in this repository. Examples ta
 - Tutorials
   - [EShop - Checkout Tutorial](Database-EShopCheckoutTutorial.md): create a website user, add an iPhone to the basket, and complete checkout with a transaction that saves the order, reduces stock, and clears the basket.
 
+## File System
+
+[`BlueprintFileSystem`](../Visual%20Studio%20Project/Blueprint/FileSystem/BlueprintFileSystem.cs) in `Blueprint.FileSystem` defines asynchronous file operations for paths relative to the provider's root. `FileExistsAsync` returns `true` for a file and `false` for a missing path or a directory. Access and I/O failures propagate to the caller. `WriteAsync` accepts a readable stream, `OpenReadAsync` returns a stream for the caller to dispose, `CopyAsync` copies a file within the provider, and `DeleteAsync` removes a file. Writing or copying over an existing file requires `overwrite: true`.
+
+Every provider requires a `publicBaseURL`, the absolute HTTP or HTTPS directory URL at which the web server serves the storage root. Configure it without credentials, a query, or a fragment. The read-only `PublicBaseURL` property includes a trailing slash. `GetPublicUrl(path)` takes the same unescaped relative path used to store a file, encodes each name, and returns its absolute `Uri` without checking whether the file exists.
+
+[`LocalFileSystem`](../Visual%20Studio%20Project/Blueprint/FileSystem/Local/LocalFileSystem.cs) in `Blueprint.FileSystem.Local` stores files on disk. Pass the storage directory and its public base URL to the constructor. For example, when the site serves `wwwroot/assets` at `http://localhost:5051/assets/`, both the CMS and the site can use this mapping:
+
+```csharp
+using Blueprint.FileSystem;
+using Blueprint.FileSystem.Local;
+
+BlueprintFileSystem storage = new LocalFileSystem("wwwroot/assets", new Uri("http://localhost:5051/assets/"));
+Uri photoURL = storage.GetPublicUrl("Products/Photos/1.png");
+// http://localhost:5051/assets/Products/Photos/1.png
+```
+
+The constructor creates the storage directory if needed. Writes and copies publish the completed file from a temporary file in the destination directory. Use a storage directory controlled by the application, including its directory structure. The provider rejects symbolic links and reparse points at the root and in relative paths.
+
 ## Background Tasks
 
 - [Background Tasks](BackgroundTasks.md): register work, use interval or daily schedules, and control execution.
