@@ -43,12 +43,54 @@ namespace Blueprint.FileSystem
         /// <exception cref="IOException">The provider cannot complete the check.</exception>
         public abstract bool DirectoryExists(string path);
 
+        /// <summary>Lists the names of files directly inside the specified directory.</summary>
+        /// <param name="path">The directory path relative to the provider's root.</param>
+        /// <returns>The file names without directory prefixes, or an empty list if the directory contains no files.</returns>
+        /// <exception cref="ArgumentException">The relative path is invalid.</exception>
+        /// <exception cref="UnauthorizedAccessException">Access to the provider or directory is denied.</exception>
+        /// <exception cref="IOException">The directory is missing or cannot be listed.</exception>
+        public abstract List<string> GetFiles(string path);
+
+        /// <summary>Lists the names of the immediate subdirectories of the specified directory.</summary>
+        /// <param name="path">The directory path relative to the provider's root.</param>
+        /// <returns>The subdirectory names without path prefixes, or an empty list if there are no subdirectories.</returns>
+        /// <exception cref="ArgumentException">The relative path is invalid.</exception>
+        /// <exception cref="UnauthorizedAccessException">Access to the provider or directory is denied.</exception>
+        /// <exception cref="IOException">The directory is missing or cannot be listed.</exception>
+        public abstract List<string> GetDirectories(string path);
+
         /// <summary>Requests creation of the specified directory directly.</summary>
         /// <param name="path">The relative directory path, with forward slashes between names.</param>
         /// <exception cref="ArgumentException">The relative path is invalid.</exception>
         /// <exception cref="UnauthorizedAccessException">Access to the provider or path is denied.</exception>
         /// <exception cref="IOException">The provider cannot create the directory.</exception>
         public abstract void CreateDirectory(string path);
+
+        /// <summary>Deletes the specified directory without checking whether it exists first.</summary>
+        /// <param name="path">The directory path relative to the provider's root.</param>
+        /// <param name="recursiveDelete">True to delete the directory and its contents. By default the directory must be empty.</param>
+        /// <exception cref="ArgumentException">The relative path is invalid.</exception>
+        /// <exception cref="UnauthorizedAccessException">Access to the provider or path is denied.</exception>
+        /// <exception cref="IOException">The directory is missing, contains entries when recursive deletion is disabled, or cannot be deleted.</exception>
+        public abstract void DeleteDirectory(string path, bool recursiveDelete = false);
+
+        /// <summary>Opens the specified file for reading without checking whether it exists first.</summary>
+        /// <param name="path">The file path relative to the provider's root.</param>
+        /// <returns>A readable stream starting at the first byte. The caller must dispose it.</returns>
+        /// <exception cref="ArgumentException">The relative path is invalid.</exception>
+        /// <exception cref="UnauthorizedAccessException">Access to the provider or file is denied.</exception>
+        /// <exception cref="IOException">The file is missing or cannot be opened for reading.</exception>
+        public abstract Stream ReadFile(string path);
+
+        /// <summary>Opens the named files in one directory for reading, in list order.</summary>
+        /// <param name="path">The directory path relative to the provider's root.</param>
+        /// <param name="fileNames">The file names to read, without directory separators.</param>
+        /// <returns>One independent stream per name, each positioned at its first byte. The caller must dispose each stream.</returns>
+        /// <exception cref="ArgumentNullException">The list or an entry is null.</exception>
+        /// <exception cref="ArgumentException">The directory path or a file name is invalid.</exception>
+        /// <exception cref="UnauthorizedAccessException">Access to the provider or a file is denied.</exception>
+        /// <exception cref="IOException">A file is missing or cannot be read.</exception>
+        public abstract List<Stream> ReadFiles(string path, List<string> fileNames);
 
         /// <summary>Writes directly to the final path, creating the file or replacing its contents.</summary>
         /// <param name="path">The relative file path in an existing directory.</param>
@@ -70,6 +112,15 @@ namespace Blueprint.FileSystem
         /// <exception cref="UnauthorizedAccessException">Access to the provider or path is denied.</exception>
         /// <exception cref="IOException">A stream cannot be read or a file cannot be written.</exception>
         public abstract void WriteFiles(string path, List<Stream> streams, List<string> finalNames);
+
+        /// <summary>Moves or renames a file directly within this provider's storage.</summary>
+        /// <param name="sourcePath">The current file path relative to the provider's root.</param>
+        /// <param name="destinationPath">The new relative file path, including the file name, in an existing directory.</param>
+        /// <remarks>The local provider rejects an existing destination file. On FTP, the server determines whether it can be replaced.</remarks>
+        /// <exception cref="ArgumentException">Either relative path is invalid.</exception>
+        /// <exception cref="UnauthorizedAccessException">Access to the provider or path is denied.</exception>
+        /// <exception cref="IOException">The source is missing or the move cannot be completed.</exception>
+        public abstract void MoveFile(string sourcePath, string destinationPath);
 
         /// <summary>Deletes the specified file directly, without checking whether it exists first.</summary>
         /// <param name="path">The file path relative to the provider's root.</param>

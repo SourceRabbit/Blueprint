@@ -39,39 +39,9 @@ This manual describes the consumer API available in this repository. Examples ta
 
 ## File System
 
-[`BlueprintFileSystem`](../Visual%20Studio%20Project/Blueprint/FileSystem/BlueprintFileSystem.cs) in `Blueprint.FileSystem` provides the public URL and relative-path handling shared by storage providers. The concrete `LocalFileSystem` and `FtpFileSystem` classes provide `FileExistsAsync`, `WriteAsync`, `BulkWriteAsync`, `OpenReadAsync`, `CopyAsync` and `DeleteAsync`. Writing or copying over an existing file requires `overwrite: true`. The caller disposes the stream returned by `OpenReadAsync`.
-
-Every provider requires a `publicBaseURL`, the absolute HTTP or HTTPS directory URL at which the web server serves the storage root. Configure it without credentials, a query, or a fragment. `GetPublicUrl(path)` takes the same unescaped relative path used to store a file, encodes each name, and returns its absolute `Uri` without checking whether the file exists.
-
-[`LocalFileSystem`](../Visual%20Studio%20Project/Blueprint/FileSystem/Local/LocalFileSystem.cs) in `Blueprint.FileSystem.Local` stores files on disk. Pass the storage directory and its public base URL to the constructor. For example, when the site serves `wwwroot/assets` at `http://localhost:5051/assets/`, both the CMS and the site can use this mapping:
-
-```csharp
-using Blueprint.FileSystem;
-using Blueprint.FileSystem.Local;
-
-LocalFileSystem storage = new LocalFileSystem("wwwroot/assets", new Uri("http://localhost:5051/assets/"));
-Uri photoURL = storage.GetPublicUrl("Products/Photos/1.png");
-// http://localhost:5051/assets/Products/Photos/1.png
-```
-
-The constructor creates the storage directory if needed. `WriteAsync` and `CopyAsync` publish the completed file from a temporary file in the destination directory. Use a storage directory controlled by the application, including its directory structure. The provider rejects symbolic links and reparse points at the root and in relative paths.
-
-[`FtpFileSystem`](../Visual%20Studio%20Project/Blueprint/FileSystem/Ftp/FtpFileSystem.cs) in `Blueprint.FileSystem.Ftp` maps an FTP directory to the same public URL contract. For example, given the configured login password:
-
-```csharp
-using Blueprint.FileSystem;
-using Blueprint.FileSystem.Ftp;
-
-FtpFileSystem storage = new FtpFileSystem("ftp.example.com", "catalog", password, "/assets", new Uri("https://cdn.example.com/assets/"));
-```
-
-The default is explicit FTPS on port 21 with certificate validation. Use `useTls: false` for a plain FTP server. Use a dedicated account confined by the server to application-controlled storage. Give it permission to list, read, write, rename and delete files, and to create and remove directories. Point the HTTP server or CDN at the same assets directory.
-
-Writes reserve the destination with a temporary directory beginning with `.blueprint-ftp-` and publish the file after the server confirms the transfer. If the process or server stops during publication, inspect that directory before removing it. A file named `previous` is the saved original on servers that require a two-step replacement. Reads and copies use temporary local disk space released when the read stream is disposed.
-
-`WriteNewDirectAsync(path, content)` creates one file directly at its final name and refuses an existing destination. The FTP provider opens a dedicated session per file and uploads the content once. Publish the database reference after the call succeeds because the destination may be visible during transfer.
-
-`BulkWriteAsync(files, overwrite, fileWritten, cancellationToken)` accepts an ordered list of `FileWrite` destinations and stream factories. Each provider opens and disposes one source at a time. FTP reuses one authenticated connection for a successful batch. Create-only remote batches stream directly to new destination names, which may be visible during transfer. Publish database references after the batch completes. The optional callback reports completed files in order, including those preceding an error.
+- [BlueprintFileSystem](FileSystem-BlueprintFileSystem.md) defines the shared file and directory operations and resolves public URLs.
+  - [LocalFileSystem](FileSystem-LocalFileSystem.md) stores files on disk under a configured directory.
+  - [FtpFileSystem](FileSystem-FtpFileSystem.md) stores files on an FTP server and uses one session per batch.
 
 ## Background Tasks
 

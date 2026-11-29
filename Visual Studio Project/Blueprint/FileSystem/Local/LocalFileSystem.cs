@@ -37,10 +37,48 @@ namespace Blueprint.FileSystem.Local
         }
 
         /// <inheritdoc/>
+        public override List<string> GetFiles(string path)
+        {
+            FileSystemOperations.SplitRelativePath(path);
+            string directory = Path.Join(fRootPath, path);
+            return Directory.EnumerateFiles(directory).Select(file => Path.GetFileName(file)).ToList();
+        }
+
+        /// <inheritdoc/>
+        public override List<string> GetDirectories(string path)
+        {
+            FileSystemOperations.SplitRelativePath(path);
+            string directory = Path.Join(fRootPath, path);
+            return Directory.EnumerateDirectories(directory).Select(subdirectory => Path.GetFileName(subdirectory)).ToList();
+        }
+
+        /// <inheritdoc/>
         public override void CreateDirectory(string path)
         {
             FileSystemOperations.SplitRelativePath(path);
             Directory.CreateDirectory(Path.Join(fRootPath, path));
+        }
+
+        /// <inheritdoc/>
+        public override void DeleteDirectory(string path, bool recursiveDelete = false)
+        {
+            FileSystemOperations.SplitRelativePath(path);
+            Directory.Delete(Path.Join(fRootPath, path), recursiveDelete);
+        }
+
+        /// <inheritdoc/>
+        public override Stream ReadFile(string path)
+        {
+            FileSystemOperations.SplitRelativePath(path);
+            return File.OpenRead(Path.Join(fRootPath, path));
+        }
+
+        /// <inheritdoc/>
+        public override List<Stream> ReadFiles(string path, List<string> fileNames)
+        {
+            FileSystemOperations.SplitRelativePath(path);
+            FileSystemOperations.ValidateFileNames(fileNames);
+            return FileSystemOperations.ReadBatch(fileNames, name => ReadFile(path + "/" + name));
         }
 
         /// <inheritdoc/>
@@ -61,6 +99,14 @@ namespace Blueprint.FileSystem.Local
             {
                 WriteFile(path + "/" + finalNames[i], streams[i]);
             }
+        }
+
+        /// <inheritdoc/>
+        public override void MoveFile(string sourcePath, string destinationPath)
+        {
+            FileSystemOperations.SplitRelativePath(sourcePath);
+            FileSystemOperations.SplitRelativePath(destinationPath);
+            File.Move(Path.Join(fRootPath, sourcePath), Path.Join(fRootPath, destinationPath));
         }
 
         /// <inheritdoc/>

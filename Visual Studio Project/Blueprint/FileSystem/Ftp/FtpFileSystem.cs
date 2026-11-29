@@ -68,6 +68,51 @@ namespace Blueprint.FileSystem.Ftp
         }
 
         /// <inheritdoc/>
+        public override List<string> GetFiles(string path)
+        {
+            return GetEntryNames(path, FtpObjectType.File);
+        }
+
+        /// <inheritdoc/>
+        public override List<string> GetDirectories(string path)
+        {
+            return GetEntryNames(path, FtpObjectType.Directory);
+        }
+
+        /// <summary>Lists one FTP directory and returns the names of immediate entries of the requested type.</summary>
+        /// <param name="path">The directory path relative to the provider's root.</param>
+        /// <param name="entryType">The type of entry to include.</param>
+        /// <returns>The matching entry names.</returns>
+        /// <exception cref="ArgumentException">The relative path is invalid.</exception>
+        /// <exception cref="UnauthorizedAccessException">FTP authentication fails.</exception>
+        /// <exception cref="IOException">The directory cannot be listed.</exception>
+        private List<string> GetEntryNames(string path, FtpObjectType entryType)
+        {
+            string directory = fRootPath + "/" + ValidatePath(path);
+            try
+            {
+                using FtpClient client = CreateClient();
+                client.Connect();
+                // Some servers accept LIST -a only when the directory is selected with CWD.
+                client.SetWorkingDirectory(directory);
+                FtpListItem[] entries = client.GetListing(directory, FtpListOption.NoPath | FtpListOption.AllFiles);
+                if (!client.LastReply.Success)
+                {
+                    throw new FtpCommandException(client.LastReply);
+                }
+                return entries.Where(entry => entry.Type == entryType).Select(entry => entry.Name).ToList();
+            }
+            catch (FtpAuthenticationException exception)
+            {
+                throw new UnauthorizedAccessException("FTP authentication failed.", exception);
+            }
+            catch (Exception exception) when (exception is FtpException or SocketException or TimeoutException or AuthenticationException)
+            {
+                throw new IOException("The FTP directory could not be listed.", exception);
+            }
+        }
+
+        /// <inheritdoc/>
         /// <remarks>Sends MKD for the requested path. The parent directory must exist and the server may reject an existing directory.</remarks>
         public override void CreateDirectory(string path)
         {
@@ -90,6 +135,115 @@ namespace Blueprint.FileSystem.Ftp
             {
                 throw new IOException("The FTP directory could not be created.", exception);
             }
+        }
+
+        /// <inheritdoc/>
+        public override void DeleteDirectory(string path, bool recursiveDelete = false)
+        {
+            string remote = fRootPath + "/" + ValidatePath(path);
+            try
+            {
+                using FtpClient client = CreateClient();
+                client.Connect();
+                if (recursiveDelete)
+                {
+                    client.DeleteDirectory(remote, FtpListOption.AllFiles);
+                    return;
+                }
+                FtpReply reply = client.Execute("RMD " + remote);
+                if (reply.Type != FtpResponseType.PositiveCompletion)
+                {
+                    throw new FtpCommandException(reply);
+                }
+            }
+            catch (FtpAuthenticationException exception)
+            {
+                throw new UnauthorizedAccessException("FTP authentication failed.", exception);
+            }
+            catch (Exception exception) when (exception is FtpException or SocketException or TimeoutException or AuthenticationException)
+            {
+                throw new IOException("The FTP directory could not be deleted.", exception);
+            }
+        }
+
+        /// <inheritdoc/>
+        public override Stream ReadFile(string path)
+        {
+            string remote = fRootPath + "/" + ValidatePath(path);
+            try
+            {
+                return new FtpReadStream(CreateClient(), remote);
+            }
+            catch (FtpAuthenticationException exception)
+            {
+                throw new UnauthorizedAccessException("FTP authentication failed.", exception);
+            }
+            catch (Exception exception) when (exception is FtpException or SocketException or TimeoutException or AuthenticationException)
+            {
+                throw new IOException("The FTP file could not be opened for reading.", exception);
+            }
+        }
+
+        /// <inheritdoc/>
+        /// <remarks>Downloads each file over the same FTP session. Temporary storage is released when the returned streams are closed.</remarks>
+        public override List<Stream> ReadFiles(string path, List<string> fileNames)
+        {
+            string directory = fRootPath + "/" + ValidatePath(path);
+            FileSystemOperations.ValidateFileNames(fileNames);
+            string[] remotePaths = fileNames.Select(name => directory + "/" + ValidatePath(name)).ToArray();
+            if (remotePaths.Length == 0)
+            {
+                return [];
+            }
+            try
+            {
+                using FtpClient client = CreateClient();
+                client.Connect();
+                return FileSystemOperations.ReadBatch(remotePaths, remote => DownloadFile(client, remote));
+            }
+            catch (FtpAuthenticationException exception)
+            {
+                throw new UnauthorizedAccessException("FTP authentication failed.", exception);
+            }
+            catch (Exception exception) when (exception is FtpException or SocketException or TimeoutException or AuthenticationException)
+            {
+                throw new IOException("The FTP files could not be read.", exception);
+            }
+        }
+
+        /// <summary>Downloads one file to temporary storage and returns a reader independent of the FTP session.</summary>
+        /// <param name="client">The connected FTP client.</param>
+        /// <param name="remotePath">The validated absolute FTP file path.</param>
+        /// <returns>A read-only stream positioned at the beginning of the downloaded file.</returns>
+        /// <exception cref="FtpException">The server rejects or fails to confirm the transfer.</exception>
+        /// <exception cref="IOException">The download or temporary file operation fails.</exception>
+        private static Stream DownloadFile(FtpClient client, string remotePath)
+        {
+            string temporaryPath = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+            FileStreamOptions options = new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.Read | FileShare.Delete,
+                Options = FileOptions.DeleteOnClose
+            };
+            if (!OperatingSystem.IsWindows())
+            {
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            }
+            using FileStream destination = new FileStream(temporaryPath, options);
+            using (Stream source = client.OpenRead(remotePath, FtpDataType.Binary, restart: 0, checkIfFileExists: false))
+            {
+                source.CopyTo(destination);
+            }
+            FtpReply reply = client.GetReply();
+            if (reply.Type != FtpResponseType.PositiveCompletion)
+            {
+                throw new FtpCommandException(reply);
+            }
+            destination.Flush();
+            // Open the reader before the delete-on-close writer releases the temporary file.
+            return new FileStream(temporaryPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         }
 
         /// <inheritdoc/>
@@ -144,6 +298,27 @@ namespace Blueprint.FileSystem.Ftp
             catch (Exception exception) when (exception is FtpException or SocketException or TimeoutException or AuthenticationException)
             {
                 throw new IOException("The FTP file could not be written.", exception);
+            }
+        }
+
+        /// <inheritdoc/>
+        public override void MoveFile(string sourcePath, string destinationPath)
+        {
+            string source = fRootPath + "/" + ValidatePath(sourcePath);
+            string destination = fRootPath + "/" + ValidatePath(destinationPath);
+            try
+            {
+                using FtpClient client = CreateClient();
+                client.Connect();
+                client.Rename(source, destination);
+            }
+            catch (FtpAuthenticationException exception)
+            {
+                throw new UnauthorizedAccessException("FTP authentication failed.", exception);
+            }
+            catch (Exception exception) when (exception is FtpException or SocketException or TimeoutException or AuthenticationException)
+            {
+                throw new IOException("The FTP file could not be moved.", exception);
             }
         }
 

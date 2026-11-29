@@ -64,6 +64,33 @@ namespace Blueprint.FileSystem
             }
         }
 
+        /// <summary>Collects streams in order and closes previously opened streams if a file cannot be opened.</summary>
+        /// <param name="paths">The validated paths or file names to read.</param>
+        /// <param name="openRead">Opens one independent stream for the specified entry.</param>
+        /// <returns>The streams in input order, owned by the caller.</returns>
+        /// <exception cref="IOException">A file could not be opened or read.</exception>
+        /// <exception cref="UnauthorizedAccessException">Access to a file is denied.</exception>
+        internal static List<Stream> ReadBatch(IReadOnlyList<string> paths, Func<string, Stream> openRead)
+        {
+            List<Stream> streams = new List<Stream>(paths.Count);
+            try
+            {
+                foreach (string path in paths)
+                {
+                    streams.Add(openRead(path));
+                }
+                return streams;
+            }
+            catch
+            {
+                foreach (Stream stream in streams)
+                {
+                    stream.Dispose();
+                }
+                throw;
+            }
+        }
+
         /// <summary>Opens one source at a time, publishes it and reports completed destinations in order.</summary>
         /// <param name="files">The batch of files.</param>
         /// <param name="write">Writes a stream through the active provider or session.</param>
