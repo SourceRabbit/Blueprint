@@ -91,16 +91,18 @@ namespace Blueprint.FileSystem.Ftp
             string directory = fRootPath + "/" + ValidatePath(path);
             try
             {
-                using FtpClient client = CreateClient();
-                client.Connect();
-                // Some servers accept LIST -a only when the directory is selected with CWD.
-                client.SetWorkingDirectory(directory);
-                FtpListItem[] entries = client.GetListing(directory, FtpListOption.NoPath | FtpListOption.AllFiles);
-                if (!client.LastReply.Success)
+                using (FtpClient client = CreateClient())
                 {
-                    throw new FtpCommandException(client.LastReply);
+                    client.Connect();
+                    // Some servers accept LIST -a only when the directory is selected with CWD.
+                    client.SetWorkingDirectory(directory);
+                    FtpListItem[] entries = client.GetListing(directory, FtpListOption.NoPath | FtpListOption.AllFiles);
+                    if (!client.LastReply.Success)
+                    {
+                        throw new FtpCommandException(client.LastReply);
+                    }
+                    return entries.Where(entry => entry.Type == entryType).Select(entry => entry.Name).ToList();
                 }
-                return entries.Where(entry => entry.Type == entryType).Select(entry => entry.Name).ToList();
             }
             catch (FtpAuthenticationException exception)
             {
@@ -119,12 +121,14 @@ namespace Blueprint.FileSystem.Ftp
             string remote = fRootPath + "/" + ValidatePath(path);
             try
             {
-                using FtpClient client = CreateClient();
-                client.Connect();
-                FtpReply reply = client.Execute("MKD " + remote);
-                if (!reply.Success)
+                using (FtpClient client = CreateClient())
                 {
-                    throw new FtpCommandException(reply);
+                    client.Connect();
+                    FtpReply reply = client.Execute("MKD " + remote);
+                    if (!reply.Success)
+                    {
+                        throw new FtpCommandException(reply);
+                    }
                 }
             }
             catch (FtpAuthenticationException exception)
@@ -143,17 +147,19 @@ namespace Blueprint.FileSystem.Ftp
             string remote = fRootPath + "/" + ValidatePath(path);
             try
             {
-                using FtpClient client = CreateClient();
-                client.Connect();
-                if (recursiveDelete)
+                using (FtpClient client = CreateClient())
                 {
-                    client.DeleteDirectory(remote, FtpListOption.AllFiles);
-                    return;
-                }
-                FtpReply reply = client.Execute("RMD " + remote);
-                if (reply.Type != FtpResponseType.PositiveCompletion)
-                {
-                    throw new FtpCommandException(reply);
+                    client.Connect();
+                    if (recursiveDelete)
+                    {
+                        client.DeleteDirectory(remote, FtpListOption.AllFiles);
+                        return;
+                    }
+                    FtpReply reply = client.Execute("RMD " + remote);
+                    if (reply.Type != FtpResponseType.PositiveCompletion)
+                    {
+                        throw new FtpCommandException(reply);
+                    }
                 }
             }
             catch (FtpAuthenticationException exception)
@@ -197,9 +203,11 @@ namespace Blueprint.FileSystem.Ftp
             }
             try
             {
-                using FtpClient client = CreateClient();
-                client.Connect();
-                return FileSystemOperations.ReadBatch(remotePaths, remote => DownloadFile(client, remote));
+                using (FtpClient client = CreateClient())
+                {
+                    client.Connect();
+                    return FileSystemOperations.ReadBatch(remotePaths, remote => DownloadFile(client, remote));
+                }
             }
             catch (FtpAuthenticationException exception)
             {
@@ -231,19 +239,21 @@ namespace Blueprint.FileSystem.Ftp
             {
                 options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
             }
-            using FileStream destination = new FileStream(temporaryPath, options);
-            using (Stream source = client.OpenRead(remotePath, FtpDataType.Binary, restart: 0, checkIfFileExists: false))
+            using (FileStream destination = new FileStream(temporaryPath, options))
             {
-                source.CopyTo(destination);
+                using (Stream source = client.OpenRead(remotePath, FtpDataType.Binary, restart: 0, checkIfFileExists: false))
+                {
+                    source.CopyTo(destination);
+                }
+                FtpReply reply = client.GetReply();
+                if (reply.Type != FtpResponseType.PositiveCompletion)
+                {
+                    throw new FtpCommandException(reply);
+                }
+                destination.Flush();
+                // Open the reader before the delete-on-close writer releases the temporary file.
+                return new FileStream(temporaryPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             }
-            FtpReply reply = client.GetReply();
-            if (reply.Type != FtpResponseType.PositiveCompletion)
-            {
-                throw new FtpCommandException(reply);
-            }
-            destination.Flush();
-            // Open the reader before the delete-on-close writer releases the temporary file.
-            return new FileStream(temporaryPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         }
 
         /// <inheritdoc/>
@@ -276,18 +286,20 @@ namespace Blueprint.FileSystem.Ftp
             }
             try
             {
-                using FtpClient client = CreateClient();
-                client.Connect();
-                for (int i = 0; i < remotePaths.Length; i++)
+                using (FtpClient client = CreateClient())
                 {
-                    using (Stream destination = client.OpenWrite(remotePaths[i], FtpDataType.Binary, checkIfFileExists: false))
+                    client.Connect();
+                    for (int i = 0; i < remotePaths.Length; i++)
                     {
-                        streams[i].CopyTo(destination);
-                    }
-                    FtpReply reply = client.GetReply();
-                    if (reply.Type != FtpResponseType.PositiveCompletion)
-                    {
-                        throw new FtpCommandException(reply);
+                        using (Stream destination = client.OpenWrite(remotePaths[i], FtpDataType.Binary, checkIfFileExists: false))
+                        {
+                            streams[i].CopyTo(destination);
+                        }
+                        FtpReply reply = client.GetReply();
+                        if (reply.Type != FtpResponseType.PositiveCompletion)
+                        {
+                            throw new FtpCommandException(reply);
+                        }
                     }
                 }
             }
@@ -308,9 +320,11 @@ namespace Blueprint.FileSystem.Ftp
             string destination = fRootPath + "/" + ValidatePath(destinationPath);
             try
             {
-                using FtpClient client = CreateClient();
-                client.Connect();
-                client.Rename(source, destination);
+                using (FtpClient client = CreateClient())
+                {
+                    client.Connect();
+                    client.Rename(source, destination);
+                }
             }
             catch (FtpAuthenticationException exception)
             {
@@ -350,14 +364,16 @@ namespace Blueprint.FileSystem.Ftp
             }
             try
             {
-                using FtpClient client = CreateClient();
-                client.Connect();
-                foreach (string remote in remotePaths)
+                using (FtpClient client = CreateClient())
                 {
-                    FtpReply reply = client.Execute("DELE " + remote);
-                    if (reply.Type != FtpResponseType.PositiveCompletion)
+                    client.Connect();
+                    foreach (string remote in remotePaths)
                     {
-                        throw new FtpCommandException(reply);
+                        FtpReply reply = client.Execute("DELE " + remote);
+                        if (reply.Type != FtpResponseType.PositiveCompletion)
+                        {
+                            throw new FtpCommandException(reply);
+                        }
                     }
                 }
             }
