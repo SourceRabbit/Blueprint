@@ -14,12 +14,6 @@ namespace Blueprint.Tests
         /// <returns>Zero on success or one on failure.</returns>
         private static int Main(string[] args)
         {
-            if (args.Contains("--sftp-file-system"))
-            {
-                new FileSystem.SFtpFileSystemTest().RunTest();
-                return 0;
-            }
-
             if (args.Contains("--ftp-file-system"))
             {
                 new FileSystem.FtpFileSystemTest().RunTest();

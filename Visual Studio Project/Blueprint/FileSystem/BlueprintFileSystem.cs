@@ -58,7 +58,7 @@ namespace Blueprint.FileSystem
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
         public abstract Task WriteAsync(string path, Stream content, bool overwrite = false, CancellationToken cancellationToken = default);
 
-        /// <summary>Writes files in order. FTP and SFTP share one authenticated session per nonempty batch.</summary>
+        /// <summary>Writes files in order. The FTP provider uses one authenticated session per nonempty batch.</summary>
         /// <param name="files">The destinations and lazily opened source streams.</param>
         /// <param name="overwrite">Whether to allow replacement of existing files.</param>
         /// <param name="fileWritten">Optional notification after each successful write. Earlier writes survive a subsequent failure.</param>

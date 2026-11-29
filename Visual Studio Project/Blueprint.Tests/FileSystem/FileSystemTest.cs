@@ -5,7 +5,7 @@ using Blueprint.FileSystem;
 
 namespace Blueprint.Tests.FileSystem
 {
-    /// <summary>Shared batch-write contract checks for the local, FTP and SFTP providers.</summary>
+    /// <summary>Shared batch-write contract checks for the local and FTP providers.</summary>
     internal abstract class FileSystemTest : BlueprintTest
     {
         /// <summary>Checks sequential stream ownership, successful notifications and partial failure.</summary>
