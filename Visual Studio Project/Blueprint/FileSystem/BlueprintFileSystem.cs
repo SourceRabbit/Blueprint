@@ -3,10 +3,12 @@
 
 namespace Blueprint.FileSystem
 {
-    /// <summary>Defines file operations relative to a storage provider's configured root.</summary>
+    /// <summary>Resolves relative file paths against a storage provider's public URL.</summary>
     /// <remarks>Use nonempty relative file paths such as <c>photos/product.jpg</c>. Separate names with a forward slash. Providers must reject absolute paths, backslashes, empty segments, and the segments <c>.</c> and <c>..</c>, and keep all operations within their root.</remarks>
     public abstract class BlueprintFileSystem
     {
+        private readonly Uri fPublicBaseURL;
+
         /// <summary>Sets the public URL that serves the provider's storage root.</summary>
         /// <param name="publicBaseURL">The absolute HTTP or HTTPS directory URL, with or without a trailing slash.</param>
         /// <exception cref="ArgumentNullException">The public base URL is null.</exception>
@@ -22,8 +24,69 @@ namespace Blueprint.FileSystem
             {
                 throw new ArgumentException("The public base URL cannot contain credentials, a query, or a fragment.", nameof(publicBaseURL));
             }
-            PublicBaseURL = publicBaseURL.AbsoluteUri.EndsWith('/') ? publicBaseURL : new Uri(publicBaseURL.AbsoluteUri + "/");
+            fPublicBaseURL = publicBaseURL.AbsoluteUri.EndsWith('/') ? publicBaseURL : new Uri(publicBaseURL.AbsoluteUri + "/");
         }
+
+        /// <summary>Checks whether a file exists at a path relative to this provider's root.</summary>
+        /// <param name="path">The relative file path, with forward slashes between names.</param>
+        /// <returns>True for a file, or false for a missing path or a directory.</returns>
+        /// <exception cref="ArgumentException">The relative path is invalid.</exception>
+        /// <exception cref="UnauthorizedAccessException">Access to the provider or path is denied.</exception>
+        /// <exception cref="IOException">The path contains a link or its metadata cannot be read.</exception>
+        public abstract bool FileExists(string path);
+
+        /// <summary>Checks whether a directory exists at a path relative to this provider's root.</summary>
+        /// <param name="path">The relative directory path, with forward slashes between names.</param>
+        /// <returns>True for a directory, or false for a missing path or a file.</returns>
+        /// <exception cref="ArgumentException">The relative path is invalid.</exception>
+        /// <exception cref="UnauthorizedAccessException">Authentication with the provider fails.</exception>
+        /// <exception cref="IOException">The provider cannot complete the check.</exception>
+        public abstract bool DirectoryExists(string path);
+
+        /// <summary>Requests creation of the specified directory directly.</summary>
+        /// <param name="path">The relative directory path, with forward slashes between names.</param>
+        /// <exception cref="ArgumentException">The relative path is invalid.</exception>
+        /// <exception cref="UnauthorizedAccessException">Access to the provider or path is denied.</exception>
+        /// <exception cref="IOException">The provider cannot create the directory.</exception>
+        public abstract void CreateDirectory(string path);
+
+        /// <summary>Writes directly to the final path, creating the file or replacing its contents.</summary>
+        /// <param name="path">The relative file path in an existing directory.</param>
+        /// <param name="content">A readable stream positioned at the first byte to write. The caller retains ownership.</param>
+        /// <remarks>An interrupted write can leave a partial file at the destination.</remarks>
+        /// <exception cref="ArgumentNullException">The content stream is null.</exception>
+        /// <exception cref="ArgumentException">The relative path is invalid or the content stream is unreadable.</exception>
+        /// <exception cref="UnauthorizedAccessException">Access to the provider or path is denied.</exception>
+        /// <exception cref="IOException">The content cannot be read or the destination cannot be written.</exception>
+        public abstract void WriteFile(string path, Stream content);
+
+        /// <summary>Writes each stream directly to its final file name in the specified directory, in list order.</summary>
+        /// <param name="path">The relative path of an existing destination directory.</param>
+        /// <param name="streams">Readable streams positioned at the first byte to write. The caller retains ownership.</param>
+        /// <param name="finalNames">One file name per stream, in matching order, without directory separators.</param>
+        /// <remarks>Existing files are overwritten. A failed write stops the batch and can leave the current file incomplete.</remarks>
+        /// <exception cref="ArgumentNullException">A list or one of its entries is null.</exception>
+        /// <exception cref="ArgumentException">The counts differ, a path or name is invalid, or a stream is unreadable.</exception>
+        /// <exception cref="UnauthorizedAccessException">Access to the provider or path is denied.</exception>
+        /// <exception cref="IOException">A stream cannot be read or a file cannot be written.</exception>
+        public abstract void WriteFiles(string path, List<Stream> streams, List<string> finalNames);
+
+        /// <summary>Deletes the specified file directly, without checking whether it exists first.</summary>
+        /// <param name="path">The file path relative to the provider's root.</param>
+        /// <exception cref="ArgumentException">The relative path is invalid.</exception>
+        /// <exception cref="UnauthorizedAccessException">Access to the provider or path is denied.</exception>
+        /// <exception cref="IOException">The provider cannot delete the file.</exception>
+        public abstract void DeleteFile(string path);
+
+        /// <summary>Deletes the named files from one directory in list order without checking for existence.</summary>
+        /// <param name="path">The directory path relative to the provider's root.</param>
+        /// <param name="fileNames">The file names to delete, without directory separators.</param>
+        /// <remarks>A deletion error stops the batch. Earlier deletions remain in effect.</remarks>
+        /// <exception cref="ArgumentNullException">The list or one of its entries is null.</exception>
+        /// <exception cref="ArgumentException">The directory path or a file name is invalid.</exception>
+        /// <exception cref="UnauthorizedAccessException">Access to the provider or path is denied.</exception>
+        /// <exception cref="IOException">The provider cannot delete a file.</exception>
+        public abstract void DeleteFiles(string path, List<string> fileNames);
 
         /// <summary>Builds the public URL for a file independently of its existence in storage.</summary>
         /// <param name="path">The unescaped file path relative to the storage root, with forward slashes between names.</param>
@@ -31,124 +94,9 @@ namespace Blueprint.FileSystem
         /// <exception cref="ArgumentException">The path is invalid.</exception>
         public Uri GetPublicUrl(string path)
         {
-            string[] segments = SplitRelativePath(path);
+            string[] segments = FileSystemOperations.SplitRelativePath(path);
             string encodedPath = string.Join('/', segments.Select(segment => Uri.EscapeDataString(segment)));
-            return new Uri(PublicBaseURL, encodedPath);
+            return new Uri(fPublicBaseURL, encodedPath);
         }
-
-        /// <summary>Checks whether a relative path currently identifies a file.</summary>
-        /// <param name="path">The relative file path to check.</param>
-        /// <param name="cancellationToken">A token that can cancel the check.</param>
-        /// <returns>A task yielding true if the file exists, or false if the path is missing or identifies a directory.</returns>
-        /// <exception cref="ArgumentException">The path is invalid.</exception>
-        /// <exception cref="UnauthorizedAccessException">The provider denies access to check the path.</exception>
-        /// <exception cref="IOException">An I/O failure prevents the provider from determining whether the file exists.</exception>
-        /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        public abstract Task<bool> FileExistsAsync(string path, CancellationToken cancellationToken = default);
-
-        /// <summary>Writes the remaining content of a stream to a file, creating parent directories as needed.</summary>
-        /// <param name="path">The relative destination file path.</param>
-        /// <param name="content">A readable stream positioned at the first byte to write. The caller retains ownership.</param>
-        /// <param name="overwrite">Whether an existing destination file may be replaced.</param>
-        /// <param name="cancellationToken">A token that can cancel the write.</param>
-        /// <returns>A task that completes when the file has been written.</returns>
-        /// <exception cref="ArgumentNullException">The content stream is null.</exception>
-        /// <exception cref="ArgumentException">The path is invalid or the stream is unreadable.</exception>
-        /// <exception cref="IOException">The destination exists and overwriting is disabled, or the write fails.</exception>
-        /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        public abstract Task WriteAsync(string path, Stream content, bool overwrite = false, CancellationToken cancellationToken = default);
-
-        /// <summary>Writes files in order. The FTP provider uses one authenticated session per nonempty batch.</summary>
-        /// <param name="files">The destinations and lazily opened source streams.</param>
-        /// <param name="overwrite">Whether to allow replacement of existing files.</param>
-        /// <param name="fileWritten">Optional notification after each successful write. Earlier writes survive a subsequent failure.</param>
-        /// <param name="cancellationToken">Cancels the current transfer or any remaining writes.</param>
-        /// <returns>A task completing after all files have been written.</returns>
-        /// <exception cref="IOException">A write fails or a create-only destination already exists.</exception>
-        /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-        public abstract Task BulkWriteAsync(IReadOnlyList<FileWrite> files, bool overwrite = false, Action<string>? fileWritten = null, CancellationToken cancellationToken = default);
-
-        /// <summary>Opens one source at a time, publishes it and reports completed destinations in order.</summary>
-        /// <param name="files">The batch of files.</param>
-        /// <param name="write">Writes a stream through the active provider or session.</param>
-        /// <param name="fileWritten">Receives the path of each completed file.</param>
-        /// <param name="token">The cancellation token.</param>
-        /// <returns>The completion of the batch.</returns>
-        /// <exception cref="ArgumentException">A file specification or source stream is invalid.</exception>
-        protected static async Task WriteBatchAsync(IReadOnlyList<FileWrite> files, Func<string, Stream, Task> write, Action<string>? fileWritten, CancellationToken token)
-        {
-            ArgumentNullException.ThrowIfNull(files);
-            token.ThrowIfCancellationRequested();
-            foreach (FileWrite file in files)
-            {
-                token.ThrowIfCancellationRequested();
-                ArgumentNullException.ThrowIfNull(file);
-                SplitRelativePath(file.Path);
-                ArgumentNullException.ThrowIfNull(file.OpenRead);
-                using (Stream source = file.OpenRead())
-                {
-                    if (source == null || !source.CanRead)
-                    {
-                        throw new ArgumentException("A batch source must be readable.", nameof(files));
-                    }
-                    await write(file.Path, source).ConfigureAwait(false);
-                    fileWritten?.Invoke(file.Path);
-                }
-            }
-        }
-
-        /// <summary>Opens a file for reading from its beginning.</summary>
-        /// <param name="path">The relative file path to open.</param>
-        /// <param name="cancellationToken">A token that can cancel opening the file.</param>
-        /// <returns>A task yielding a readable stream that the caller must dispose. The stream may be non-seekable.</returns>
-        /// <exception cref="ArgumentException">The path is invalid.</exception>
-        /// <exception cref="FileNotFoundException">The source file does not exist.</exception>
-        /// <exception cref="IOException">Opening the file fails.</exception>
-        /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        public abstract Task<Stream> OpenReadAsync(string path, CancellationToken cancellationToken = default);
-
-        /// <summary>Copies a file within the same provider, creating destination directories as needed.</summary>
-        /// <param name="sourcePath">The relative path of the file to copy.</param>
-        /// <param name="destinationPath">The relative path of the new copy.</param>
-        /// <param name="overwrite">Whether an existing destination file may be replaced.</param>
-        /// <param name="cancellationToken">A token that can cancel the copy.</param>
-        /// <returns>A task that completes when the copy has been written.</returns>
-        /// <exception cref="ArgumentException">Either path is invalid or both refer to the same file.</exception>
-        /// <exception cref="FileNotFoundException">The source file does not exist.</exception>
-        /// <exception cref="IOException">The destination exists and overwriting is disabled, or the copy fails.</exception>
-        /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        public abstract Task CopyAsync(string sourcePath, string destinationPath, bool overwrite = false, CancellationToken cancellationToken = default);
-
-        /// <summary>Deletes a file. Deleting a missing file succeeds.</summary>
-        /// <param name="path">The relative file path to delete.</param>
-        /// <param name="cancellationToken">A token that can cancel the deletion.</param>
-        /// <returns>A task that completes when the file is absent.</returns>
-        /// <exception cref="ArgumentException">The path is invalid.</exception>
-        /// <exception cref="IOException">The file could not be deleted.</exception>
-        /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        public abstract Task DeleteAsync(string path, CancellationToken cancellationToken = default);
-
-        /// <summary>Validates the shared relative-path syntax and splits the path into names.</summary>
-        /// <param name="path">The file path relative to the provider's root.</param>
-        /// <returns>The ordered directory and file names.</returns>
-        /// <exception cref="ArgumentException">The path is empty, rooted, or contains an invalid segment or separator.</exception>
-        protected static string[] SplitRelativePath(string path)
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(path);
-            if (path.Contains('\\') || path.Contains('\0') || (path.Length >= 2 && char.IsAsciiLetter(path[0]) && path[1] == ':'))
-            {
-                throw new ArgumentException("Use a relative file path with forward slashes.", nameof(path));
-            }
-
-            string[] segments = path.Split('/');
-            if (segments.Any(segment => segment is "" or "." or ".."))
-            {
-                throw new ArgumentException("The path contains an empty or relative directory name.", nameof(path));
-            }
-            return segments;
-        }
-
-        /// <summary>The absolute public directory URL for the storage root, including its trailing slash.</summary>
-        public Uri PublicBaseURL { get; }
     }
 }

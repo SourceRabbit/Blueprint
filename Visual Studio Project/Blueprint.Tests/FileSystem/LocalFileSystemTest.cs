@@ -17,10 +17,11 @@ namespace Blueprint.Tests.FileSystem
             try
             {
                 string root = Path.Combine(temporary.FullName, "storage");
-                BlueprintFileSystem storage = new LocalFileSystem(root, new Uri("http://localhost:5051/assets"));
+                LocalFileSystem storage = new LocalFileSystem(root, new Uri("http://localhost:5051/assets"));
                 VerifyPublicUrls(storage, root);
                 VerifyFileOperationsAsync(storage, root).GetAwaiter().GetResult();
-                VerifyBulkWritesAsync(storage).GetAwaiter().GetResult();
+                VerifyDirectWriteAsync((path, content) => storage.WriteNewDirectAsync(path, content), path => storage.FileExistsAsync(path), path => storage.OpenReadAsync(path), path => storage.DeleteAsync(path)).GetAwaiter().GetResult();
+                VerifyBulkWritesAsync((files, report) => storage.BulkWriteAsync(files, fileWritten: report), path => storage.OpenReadAsync(path), path => storage.DeleteAsync(path)).GetAwaiter().GetResult();
                 VerifyPaths(storage, temporary.FullName, root);
                 Console.WriteLine($"Local file system checks passed ({getAssertionCount()} assertions).");
             }
@@ -35,7 +36,6 @@ namespace Blueprint.Tests.FileSystem
         /// <param name="root">The local storage directory used for constructor checks.</param>
         private void VerifyPublicUrls(BlueprintFileSystem storage, string root)
         {
-            Assert(storage.PublicBaseURL.AbsoluteUri == "http://localhost:5051/assets/", "The base URL must identify a directory even when configured without a trailing slash.");
             Assert(storage.GetPublicUrl("Products/Photos/1.png").AbsoluteUri == "http://localhost:5051/assets/Products/Photos/1.png", "Photo URLs must use the configured host, port, directory, and file name.");
             Assert(storage.GetPublicUrl("photos/φ #1+50%.png").AbsoluteUri == "http://localhost:5051/assets/photos/%CF%86%20%231%2B50%25.png", "File names must preserve Unicode and URL delimiters through encoding.");
             Assert(storage.GetPublicUrl("photos/a%2Fb.png").AbsoluteUri.EndsWith("/photos/a%252Fb.png", StringComparison.Ordinal), "A literal percent sign must remain part of the file name.");
@@ -55,7 +55,7 @@ namespace Blueprint.Tests.FileSystem
         /// <param name="storage">The provider under test.</param>
         /// <param name="root">The directory used to verify physical file contents.</param>
         /// <returns>A task that completes after the file checks.</returns>
-        private async Task VerifyFileOperationsAsync(BlueprintFileSystem storage, string root)
+        private async Task VerifyFileOperationsAsync(LocalFileSystem storage, string root)
         {
             const string PHOTO = "photos/original.jpg";
             const string COPY = "copies/photo.jpg";
@@ -104,7 +104,7 @@ namespace Blueprint.Tests.FileSystem
         /// <param name="storage">The provider under test.</param>
         /// <param name="temporary">The parent directory used as a link target.</param>
         /// <param name="root">The provider's root directory.</param>
-        private void VerifyPaths(BlueprintFileSystem storage, string temporary, string root)
+        private void VerifyPaths(LocalFileSystem storage, string temporary, string root)
         {
             string[] invalid = { "", ".", "..", "../photo", "photos/../photo", "photos//photo", "photos/./photo", "photos/", "/photo", "C:/photo", @"photos\photo" };
             foreach (string path in invalid)

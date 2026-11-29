@@ -25,7 +25,8 @@ namespace Blueprint.Tests.FileSystem
                 FtpFileSystem wrongLogin = new FtpFileSystem("127.0.0.1", "blueprint", Guid.NewGuid().ToString("N"), root, publicURL, port, false);
                 AssertThrows<UnauthorizedAccessException>(() => wrongLogin.FileExistsAsync("photo.png").GetAwaiter().GetResult(), "A failed login must not be reported as a missing file.");
                 VerifyTransfersAsync(storage).GetAwaiter().GetResult();
-                VerifyBulkWritesAsync(storage).GetAwaiter().GetResult();
+                VerifyDirectWriteAsync((path, content) => storage.WriteNewDirectAsync(path, content), path => storage.FileExistsAsync(path), path => storage.OpenReadAsync(path), path => storage.DeleteAsync(path)).GetAwaiter().GetResult();
+                VerifyBulkWritesAsync((files, report) => storage.BulkWriteAsync(files, fileWritten: report), path => storage.OpenReadAsync(path), path => storage.DeleteAsync(path)).GetAwaiter().GetResult();
                 Console.WriteLine($"FTP file system: {getAssertionCount()} assertions passed.");
             }
             finally
@@ -90,17 +91,6 @@ namespace Blueprint.Tests.FileSystem
                 Task[] writes = { storage.WriteAsync(HERO, first), storage.WriteAsync(HERO, second) };
                 AssertThrows<IOException>(() => Task.WhenAll(writes).GetAwaiter().GetResult(), "Concurrent create-only writes must report a conflict.");
                 Assert(writes.Count(task => task.IsCompletedSuccessfully) == 1, "Exactly one publisher must win the same file name.");
-            }
-        }
-
-        /// <summary>Fails after emitting part of a caller-owned stream.</summary>
-        private sealed class InterruptedUpload : MemoryStream
-        {
-            /// <inheritdoc/>
-            public override async Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken)
-            {
-                await destination.WriteAsync(new byte[] { 8 }, cancellationToken);
-                throw new IOException("Simulated source read failure.");
             }
         }
     }
