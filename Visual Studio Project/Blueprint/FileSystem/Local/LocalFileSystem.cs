@@ -86,8 +86,10 @@ namespace Blueprint.FileSystem.Local
         {
             FileSystemOperations.SplitRelativePath(path);
             FileSystemOperations.ValidateWriteContent(content);
-            using FileStream destination = File.Create(Path.Join(fRootPath, path));
-            content.CopyTo(destination);
+            using (FileStream destination = File.Create(Path.Join(fRootPath, path)))
+            {
+                content.CopyTo(destination);
+            }
         }
 
         /// <inheritdoc/>
