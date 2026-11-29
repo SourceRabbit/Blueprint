@@ -7,7 +7,7 @@ using Renci.SshNet;
 namespace Blueprint.Tests.FileSystem
 {
     /// <summary>Checks SFTP configuration and, when configured, exercises transfers in a unique remote directory.</summary>
-    internal sealed class SFtpFileSystemTest : BlueprintTest
+    internal sealed class SFtpFileSystemTest : FileSystemTest
     {
         /// <inheritdoc/>
         public override void RunTest()
@@ -39,6 +39,7 @@ namespace Blueprint.Tests.FileSystem
                     {
                         SFtpFileSystem storage = new SFtpFileSystem(host, username, password, directory, url, fingerprint, port);
                         VerifyTransfersAsync(storage).GetAwaiter().GetResult();
+                        VerifyBulkWritesAsync(storage).GetAwaiter().GetResult();
                         Assert(!fixture.ListDirectory(directory + "/photos").Any(entry => entry.IsRegularFile), "Deleting the image must leave no staged files.");
                     }
                     finally

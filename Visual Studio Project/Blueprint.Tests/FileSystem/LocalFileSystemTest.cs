@@ -7,7 +7,7 @@ using Blueprint.FileSystem.Local;
 namespace Blueprint.Tests.FileSystem
 {
     /// <summary>Exercises local file storage through the public contract in an isolated directory.</summary>
-    internal sealed class LocalFileSystemTest : BlueprintTest
+    internal sealed class LocalFileSystemTest : FileSystemTest
     {
         /// <inheritdoc/>
         public override void RunTest()
@@ -20,6 +20,7 @@ namespace Blueprint.Tests.FileSystem
                 BlueprintFileSystem storage = new LocalFileSystem(root, new Uri("http://localhost:5051/assets"));
                 VerifyPublicUrls(storage, root);
                 VerifyFileOperationsAsync(storage, root).GetAwaiter().GetResult();
+                VerifyBulkWritesAsync(storage).GetAwaiter().GetResult();
                 VerifyPaths(storage, temporary.FullName, root);
                 Console.WriteLine($"Local file system checks passed ({getAssertionCount()} assertions).");
             }

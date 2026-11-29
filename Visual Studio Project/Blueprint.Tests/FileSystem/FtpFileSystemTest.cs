@@ -7,7 +7,7 @@ using FluentFTP;
 namespace Blueprint.Tests.FileSystem
 {
     /// <summary>Checks the storage contract against a disposable FTP account on loopback.</summary>
-    internal sealed class FtpFileSystemTest : BlueprintTest
+    internal sealed class FtpFileSystemTest : FileSystemTest
     {
         /// <inheritdoc/>
         public override void RunTest()
@@ -25,6 +25,7 @@ namespace Blueprint.Tests.FileSystem
                 FtpFileSystem wrongLogin = new FtpFileSystem("127.0.0.1", "blueprint", Guid.NewGuid().ToString("N"), root, publicURL, port, false);
                 AssertThrows<UnauthorizedAccessException>(() => wrongLogin.FileExistsAsync("photo.png").GetAwaiter().GetResult(), "A failed login must not be reported as a missing file.");
                 VerifyTransfersAsync(storage).GetAwaiter().GetResult();
+                VerifyBulkWritesAsync(storage).GetAwaiter().GetResult();
                 Console.WriteLine($"FTP file system: {getAssertionCount()} assertions passed.");
             }
             finally

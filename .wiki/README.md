@@ -71,6 +71,8 @@ Writes reserve the destination with a temporary directory beginning with `.bluep
 
 [`SFtpFileSystem`](../Visual%20Studio%20Project/Blueprint/FileSystem/Sftp/SFtpFileSystem.cs) in `Blueprint.FileSystem.Sftp` uses SFTP over SSH (port 22 by default). Pass the host, username, password, existing absolute SFTP directory, public HTTP(S) URL and trusted SSH host key fingerprint to its constructor. Use the OpenSSH `SHA256:…` fingerprint for the host key negotiated by the client. Each operation verifies the server key before login. Writes create missing subdirectories and stage the data before renaming the completed file. Replacing an existing file uses the OpenSSH POSIX rename extension. Use an application-controlled storage directory. Dispose returned read streams to release temporary local disk space.
 
+`BulkWriteAsync(files, overwrite, fileWritten, cancellationToken)` accepts an ordered list of `FileWrite` destinations and stream factories. Each provider opens and disposes one source at a time. FTP and SFTP reuse one authenticated connection for a successful batch. Create-only remote batches stream directly to new destination names, which may be visible during transfer. Publish database references after the batch completes. The optional callback reports completed files in order, including those preceding an error.
+
 ## Background Tasks
 
 - [Background Tasks](BackgroundTasks.md): register work, use interval or daily schedules, and control execution.
