@@ -3,9 +3,13 @@
 
 using Blueprint.Database.Queries;
 using Blueprint.Entities;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Storage;
+using System.Data;
 using System.Linq.Expressions;
 
 namespace Blueprint.Database.Sql
@@ -48,20 +52,93 @@ namespace Blueprint.Database.Sql
                 {
                     throw new ArgumentException("New entities must have ID = 0. The database generates their IDs during insertion.", nameof(entities));
                 }
+                return SaveNewEntities(database, context, items);
+            });
+        }
+
+        /// <summary>Obtains IDs from the entity's SQL sequence before preparing and publishing the new rows.</summary>
+        /// <param name="entities">New independent entities.</param>
+        /// <param name="prepare">Preparation that must finish before any row becomes visible.</param>
+        /// <returns>The number of inserted rows.</returns>
+        /// <exception cref="ArgumentException">The inputs contain duplicate or non-new entities.</exception>
+        /// <exception cref="InvalidOperationException">The operation is nested or preparation changed an ID.</exception>
+        internal async Task<int> InsertWithReservedIDsAsync(IReadOnlyList<TEntity> entities, Func<IReadOnlyList<long>, Task> prepare)
+        {
+            ArgumentNullException.ThrowIfNull(entities);
+            ArgumentNullException.ThrowIfNull(prepare);
+            BlueprintDatabase database = BlueprintDatabase.ACTIVE_INSTANCE;
+            if (database.IsExecutingOperation || System.Transactions.Transaction.Current != null)
+            {
+                throw new InvalidOperationException("Reserve IDs outside an existing database operation or transaction.");
+            }
+            if (entities.Count == 0)
+            {
+                return 0;
+            }
+            TEntity[] items = entities.ToArray();
+            long[] ids = database.ExecuteOperation(context =>
+            {
+                ValidateEntities(context, items);
+                if (items.Any(item => item.ID != 0) || items.Distinct(ReferenceEqualityComparer.Instance).Count() != items.Length)
+                {
+                    throw new ArgumentException("Each reserved ID needs a distinct new entity.", nameof(entities));
+                }
+                IEntityType type = context.Model.FindEntityType(items[0].GetType())!;
+                string sequence = context.GetService<ISqlGenerationHelper>().DelimitIdentifier(type.GetTableName() + "_ID", type.GetSchema());
+                SqlParameter first = new SqlParameter("@first", SqlDbType.Variant) { Direction = ParameterDirection.Output };
+                context.Database.ExecuteSqlRaw("EXEC sys.sp_sequence_get_range @sequence_name=@sequence, @range_size=@count, @range_first_value=@first OUTPUT",
+                    new SqlParameter("@sequence", sequence), new SqlParameter("@count", (long)items.Length), first);
+                long start = (long)first.Value;
+                return Enumerable.Range(0, items.Length).Select(index => checked(start + index)).ToArray();
+            });
+
+            await prepare(Array.AsReadOnly(ids)).ConfigureAwait(false);
+            return database.ExecuteOperation(context =>
+            {
+                if (items.Any(item => item.ID != 0))
+                {
+                    throw new InvalidOperationException("Preparation must leave entity IDs at zero.");
+                }
+                for (int index = 0; index < items.Length; index++)
+                {
+                    items[index].ID = ids[index];
+                }
                 try
                 {
-                    foreach (TEntity entity in items)
-                    {
-                        context.Entry(entity).State = EntityState.Added;
-                    }
-                    return context.SaveChanges();
+                    return SaveNewEntities(database, context, items);
                 }
-                finally
+                catch
                 {
-                    context.ChangeTracker.Clear();
-                    database.InvalidateCache();
+                    foreach (TEntity item in items)
+                    {
+                        item.ID = 0;
+                    }
+                    throw;
                 }
             });
+        }
+
+        /// <summary>Saves the supplied new rows together and releases tracked state after the attempt.</summary>
+        /// <param name="database">The owning database and cache.</param>
+        /// <param name="context">The current SQL context.</param>
+        /// <param name="items">The validated new entities.</param>
+        /// <returns>The number of rows saved.</returns>
+        /// <exception cref="DbUpdateException">SQL Server rejected the insert.</exception>
+        private static int SaveNewEntities(BlueprintDatabase database, BlueprintDatabaseContext context, IEnumerable<TEntity> items)
+        {
+            try
+            {
+                foreach (TEntity entity in items)
+                {
+                    context.Entry(entity).State = EntityState.Added;
+                }
+                return context.SaveChanges();
+            }
+            finally
+            {
+                context.ChangeTracker.Clear();
+                database.InvalidateCache();
+            }
         }
 
         /// <summary>Updates a row using its full primary key.</summary>

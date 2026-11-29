@@ -46,6 +46,12 @@ namespace Blueprint.FileSystem.Local
         }
 
         /// <inheritdoc/>
+        public override Task BulkWriteAsync(IReadOnlyList<FileWrite> files, bool overwrite = false, Action<string>? fileWritten = null, CancellationToken cancellationToken = default)
+        {
+            return WriteBatchAsync(files, (path, source) => WriteAsync(path, source, overwrite, cancellationToken), fileWritten, cancellationToken);
+        }
+
+        /// <inheritdoc/>
         public override Task<Stream> OpenReadAsync(string path, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();

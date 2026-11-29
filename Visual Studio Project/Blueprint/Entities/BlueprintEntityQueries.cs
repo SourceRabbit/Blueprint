@@ -155,6 +155,17 @@ namespace Blueprint.Entities
                 return BlueprintDatabase.ACTIVE_INSTANCE.Commands<TEntity>().Insert(entities);
             }
 
+            /// <summary>Reserves database IDs, awaits preparation outside SQL, then inserts the prepared rows in one SaveChanges.</summary>
+            /// <param name="entities">New entities in the same order as the reserved IDs. Leave their ID properties at zero.</param>
+            /// <param name="prepare">Prepares the entities or external resources using the reserved IDs.</param>
+            /// <returns>The number of inserted rows. Failed preparation consumes the reserved IDs without inserting rows.</returns>
+            /// <exception cref="ArgumentException">An entity is invalid, duplicated or already has an ID.</exception>
+            /// <exception cref="InvalidOperationException">The call is inside another database operation or transaction.</exception>
+            public static Task<int> InsertWithReservedIDsAsync(IReadOnlyList<TEntity> entities, Func<IReadOnlyList<long>, Task> prepare)
+            {
+                return BlueprintDatabase.ACTIVE_INSTANCE.Commands<TEntity>().InsertWithReservedIDsAsync(entities, prepare);
+            }
+
             /// <summary>Updates a row's stored fields in the active Blueprint database using the entity's primary key.</summary>
             /// <param name="entity">The entity containing the row's primary key and new field values.</param>
             /// <returns>The number of updated rows, or zero if the row was not found.</returns>

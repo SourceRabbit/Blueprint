@@ -56,6 +56,21 @@ Uri photoURL = storage.GetPublicUrl("Products/Photos/1.png");
 
 The constructor creates the storage directory if needed. Writes and copies publish the completed file from a temporary file in the destination directory. Use a storage directory controlled by the application, including its directory structure. The provider rejects symbolic links and reparse points at the root and in relative paths.
 
+[`FtpFileSystem`](../Visual%20Studio%20Project/Blueprint/FileSystem/Ftp/FtpFileSystem.cs) in `Blueprint.FileSystem.Ftp` maps an FTP directory to the same public URL contract. For example, given the configured login password:
+
+```csharp
+using Blueprint.FileSystem;
+using Blueprint.FileSystem.Ftp;
+
+BlueprintFileSystem storage = new FtpFileSystem("ftp.example.com", "catalog", password, "/assets", new Uri("https://cdn.example.com/assets/"));
+```
+
+The default is explicit FTPS on port 21 with certificate validation. Use `useTls: false` for a plain FTP server. Use a dedicated account confined by the server to application-controlled storage. Give it permission to list, read, write, rename and delete files, and to create and remove directories. Point the HTTP server or CDN at the same assets directory.
+
+Writes reserve the destination with a temporary directory beginning with `.blueprint-ftp-` and publish the file after the server confirms the transfer. If the process or server stops during publication, inspect that directory before removing it. A file named `previous` is the saved original on servers that require a two-step replacement. Reads and copies use temporary local disk space released when the read stream is disposed.
+
+[`SFtpFileSystem`](../Visual%20Studio%20Project/Blueprint/FileSystem/Sftp/SFtpFileSystem.cs) in `Blueprint.FileSystem.Sftp` uses SFTP over SSH (port 22 by default). Pass the host, username, password, existing absolute SFTP directory, public HTTP(S) URL and trusted SSH host key fingerprint to its constructor. Use the OpenSSH `SHA256:…` fingerprint for the host key negotiated by the client. Each operation verifies the server key before login. Writes create missing subdirectories and stage the data before renaming the completed file. Replacing an existing file uses the OpenSSH POSIX rename extension. Use an application-controlled storage directory. Dispose returned read streams to release temporary local disk space.
+
 ## Background Tasks
 
 - [Background Tasks](BackgroundTasks.md): register work, use interval or daily schedules, and control execution.

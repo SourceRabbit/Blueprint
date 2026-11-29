@@ -58,6 +58,45 @@ namespace Blueprint.FileSystem
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
         public abstract Task WriteAsync(string path, Stream content, bool overwrite = false, CancellationToken cancellationToken = default);
 
+        /// <summary>Writes files in order. FTP and SFTP share one authenticated session per nonempty batch.</summary>
+        /// <param name="files">The destinations and lazily opened source streams.</param>
+        /// <param name="overwrite">Whether to allow replacement of existing files.</param>
+        /// <param name="fileWritten">Optional notification after each successful write. Earlier writes survive a subsequent failure.</param>
+        /// <param name="cancellationToken">Cancels the current transfer or any remaining writes.</param>
+        /// <returns>A task completing after all files have been written.</returns>
+        /// <exception cref="IOException">A write fails or a create-only destination already exists.</exception>
+        /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
+        public abstract Task BulkWriteAsync(IReadOnlyList<FileWrite> files, bool overwrite = false, Action<string>? fileWritten = null, CancellationToken cancellationToken = default);
+
+        /// <summary>Opens one source at a time, publishes it and reports completed destinations in order.</summary>
+        /// <param name="files">The batch of files.</param>
+        /// <param name="write">Writes a stream through the active provider or session.</param>
+        /// <param name="fileWritten">Receives the path of each completed file.</param>
+        /// <param name="token">The cancellation token.</param>
+        /// <returns>The completion of the batch.</returns>
+        /// <exception cref="ArgumentException">A file specification or source stream is invalid.</exception>
+        protected static async Task WriteBatchAsync(IReadOnlyList<FileWrite> files, Func<string, Stream, Task> write, Action<string>? fileWritten, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(files);
+            token.ThrowIfCancellationRequested();
+            foreach (FileWrite file in files)
+            {
+                token.ThrowIfCancellationRequested();
+                ArgumentNullException.ThrowIfNull(file);
+                SplitRelativePath(file.Path);
+                ArgumentNullException.ThrowIfNull(file.OpenRead);
+                using (Stream source = file.OpenRead())
+                {
+                    if (source == null || !source.CanRead)
+                    {
+                        throw new ArgumentException("A batch source must be readable.", nameof(files));
+                    }
+                    await write(file.Path, source).ConfigureAwait(false);
+                    fileWritten?.Invoke(file.Path);
+                }
+            }
+        }
+
         /// <summary>Opens a file for reading from its beginning.</summary>
         /// <param name="path">The relative file path to open.</param>
         /// <param name="cancellationToken">A token that can cancel opening the file.</param>
