@@ -11,7 +11,7 @@ namespace Storage.Files
     {
         private readonly string fRootPath;
         private readonly string fPublicBaseURL;
-        private readonly object fLock = new object();
+        private readonly Lock fSaveLock = new Lock();
 
         /// <summary>Configures the local directory, its public base URL, and the file size limit. All extensions are initially allowed.</summary>
         /// <param name="rootPath">The local directory for stored files.</param>
@@ -50,7 +50,7 @@ namespace Storage.Files
         /// <exception cref="InvalidDataException">The extension is not permitted or the content reaches or exceeds the size limit.</exception>
         public override string Save(byte[] content, string fileName)
         {
-            lock (fLock)
+            lock (fSaveLock)
             {
                 // Step 1 - Validate File
                 ValidateFile(content, fileName);
