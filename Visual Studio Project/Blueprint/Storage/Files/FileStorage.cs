@@ -6,15 +6,87 @@ namespace Storage.Files
     /// <summary>Defines how files are saved and deleted relative to a storage root.</summary>
     public abstract class FileStorage
     {
-        /// <summary>Saves a separate file and returns its path relative to the storage root.</summary>
-        /// <param name="content">A readable stream. Read from its current position and leave it open.</param>
-        /// <param name="extension">The file extension, including the leading dot, such as <c>.pdf</c>.</param>
-        /// <returns>A path of the form <c>ab/cd/{remaining-hash}-{utcMilliseconds}.ext</c>, where the directories and remaining hash come from the lowercase SHA-256 digest of the stored bytes.</returns>
-        public abstract string Save(Stream content, string extension);
+        /// <summary>The exclusive file size limit in bytes.</summary>
+        private readonly long fMaxFileSizeBytes;
+        /// <summary>The extension list shared with callers through <see cref="AllowedExtensions"/>.</summary>
+        private readonly List<string> fAllowedExtensions = new List<string>();
+
+        /// <summary>Sets the file size limit and starts with an empty list of allowed extensions.</summary>
+        /// <param name="maxFileSizeBytes">Each file must be smaller than this limit in bytes.</param>
+        /// <exception cref="ArgumentOutOfRangeException">The size limit is negative.</exception>
+        protected FileStorage(long maxFileSizeBytes)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(maxFileSizeBytes);
+            fMaxFileSizeBytes = maxFileSizeBytes;
+        }
+
+        /// <summary>Sets the file size limit and copies the supplied extensions into <see cref="AllowedExtensions"/>.</summary>
+        /// <param name="maxFileSizeBytes">Each file must be smaller than this limit in bytes.</param>
+        /// <param name="allowedExtensions">The permitted file extensions. An empty array permits all file names.</param>
+        /// <exception cref="ArgumentOutOfRangeException">The size limit is negative.</exception>
+        /// <exception cref="ArgumentNullException"><paramref name="allowedExtensions"/> is null.</exception>
+        protected FileStorage(long maxFileSizeBytes, params string[] allowedExtensions)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(maxFileSizeBytes);
+            ArgumentNullException.ThrowIfNull(allowedExtensions);
+            fMaxFileSizeBytes = maxFileSizeBytes;
+            fAllowedExtensions.AddRange(allowedExtensions);
+        }
+
+        /// <summary>Saves the file and returns its location.</summary>
+        /// <param name="content">The bytes of the file to store.</param>
+        /// <param name="fileName">The original file name from which the implementation determines the extension.</param>
+        /// <returns>The stored file's location, such as its public URL, which can be passed to <see cref="Delete"/>.</returns>
+        /// <remarks>Each derived class must enforce <see cref="MaxFileSizeBytes"/> on every save. An empty
+        /// <see cref="AllowedExtensions"/> list permits any extension, including files with no extension.
+        /// When the list contains entries, the implementation must reject files whose extension is absent from the list.</remarks>
+        public abstract string Save(byte[] content, string fileName);
 
         /// <summary>Deletes the stored file if it exists.</summary>
-        /// <param name="path">The relative path returned by <see cref="Save"/>.</param>
+        /// <param name="path">The file location returned by <see cref="Save"/>.</param>
         /// <exception cref="ArgumentException">The path has an invalid storage path format.</exception>
         public abstract void Delete(string path);
+
+        /// <summary>Validates the final file name extension and file size before storage.</summary>
+        /// <param name="content">The bytes of the file to store.</param>
+        /// <param name="fileName">The original file name. An empty extension list permits names without an extension.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="content"/> is null.</exception>
+        /// <exception cref="InvalidDataException">The extension is not permitted or the file size reaches or exceeds the limit.</exception>
+        protected void ValidateFile(byte[] content, string fileName)
+        {
+            ArgumentNullException.ThrowIfNull(content);
+            if (AllowedExtensions.Count > 0)
+            {
+                string extension = Path.GetExtension(fileName);
+                bool isAllowed = !string.IsNullOrEmpty(extension) && (AllowedExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase) || AllowedExtensions.Contains(extension[1..], StringComparer.OrdinalIgnoreCase));
+                if (!isAllowed)
+                {
+                    throw new InvalidDataException($"The file name '{fileName}' must have an allowed extension.");
+                }
+            }
+
+            if (content.LongLength >= MaxFileSizeBytes)
+            {
+                throw new InvalidDataException($"The file size must be less than {MaxFileSizeBytes} bytes.");
+            }
+        }
+
+        /// <summary>Gets the exclusive file size limit in bytes for each call to <see cref="Save"/>.</summary>
+        protected long MaxFileSizeBytes
+        {
+            get
+            {
+                return fMaxFileSizeBytes;
+            }
+        }
+
+        /// <summary>Gets the permitted extensions, matched case-insensitively with or without a leading dot. Clearing the list permits all extensions.</summary>
+        public List<string> AllowedExtensions
+        {
+            get
+            {
+                return fAllowedExtensions;
+            }
+        }
     }
 }
