@@ -42,10 +42,10 @@ namespace Storage.Files
             fPublicBaseURL = publicBaseURL;
         }
 
-        /// <summary>Validates the file and ensures the directories derived from its SHA-256 hash exist.</summary>
+        /// <summary>Saves the file under its SHA-256 hash and UTC Unix timestamp in milliseconds.</summary>
         /// <param name="content">The bytes of the file to store.</param>
         /// <param name="fileName">The original file name.</param>
-        /// <returns>An empty string while local file writes are unimplemented.</returns>
+        /// <returns>The public URL of the stored file.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="content"/> is null.</exception>
         /// <exception cref="InvalidDataException">The extension is not permitted or the content reaches or exceeds the size limit.</exception>
         public override string Save(byte[] content, string fileName)
@@ -57,8 +57,10 @@ namespace Storage.Files
 
                 // Step 2 - Use the first two pairs of SHA-256 hex digits for the nested directories.
                 string hash = Convert.ToHexStringLower(SHA256.HashData(content));
-                string firstHashPairDirectory = Path.Combine(RootPath, hash[..2]);
-                string secondHashPairDirectory = Path.Combine(firstHashPairDirectory, hash[2..4]);
+                string firstHashPair = hash[..2];
+                string secondHashPair = hash[2..4];
+                string firstHashPairDirectory = Path.Combine(RootPath, firstHashPair);
+                string secondHashPairDirectory = Path.Combine(firstHashPairDirectory, secondHashPair);
 
                 // Step 3 - Ensure both directories exist.
                 if (!Directory.Exists(firstHashPairDirectory))
@@ -71,7 +73,26 @@ namespace Storage.Files
                     Directory.CreateDirectory(secondHashPairDirectory);
                 }
 
-                return "";
+                // Step 4 - Name the file with the remaining hash digits, timestamp, and original extension.
+                long timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                string storedFileName = $"{hash[4..]}-{timestamp}{Path.GetExtension(fileName)}";
+                string filePath = Path.Combine(secondHashPairDirectory, storedFileName);
+                string publicURL = $"{PublicBaseURL.TrimEnd('/')}/{firstHashPair}/{secondHashPair}/{Uri.EscapeDataString(storedFileName)}";
+
+                // Publish the file only after all bytes have been written.
+                string temporaryPath = Path.Combine(secondHashPairDirectory, Path.GetRandomFileName());
+                try
+                {
+                    File.WriteAllBytes(temporaryPath, content);
+                    File.Move(temporaryPath, filePath, overwrite: true);
+                }
+                catch
+                {
+                    File.Delete(temporaryPath);
+                    throw;
+                }
+
+                return publicURL;
             }
         }
 
