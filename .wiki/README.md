@@ -43,6 +43,11 @@ This manual describes the consumer API available in this repository. Examples ta
   - [LocalFileSystem](FileSystem-LocalFileSystem.md) stores files on disk under a configured directory.
   - [FtpFileSystem](FileSystem-FtpFileSystem.md) stores files on an FTP server and uses one session per batch.
 
+## Blueprint File Storage
+
+- [FileStorage](Storage-FileStorage.md) defines how to save file bytes with a size limit and optional extension restrictions.
+  - [LocalFileStorage](Storage-LocalFileStorage.md) saves files on disk under names derived from their SHA-256 hash and timestamp, and returns their public URLs.
+
 ## Background Tasks
 
 - [Background Tasks](BackgroundTasks.md): register work, use interval or daily schedules, and control execution.
