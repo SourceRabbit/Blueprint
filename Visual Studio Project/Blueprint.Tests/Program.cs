@@ -59,6 +59,12 @@ namespace Blueprint.Tests
                 return 0;
             }
 
+            if (args.Contains("--entity-first-values"))
+            {
+                new Entities.Triggers.FirstValueTriggerTest().RunTest();
+                return 0;
+            }
+
             if (args.Contains("--entity-triggers"))
             {
                 Entities.Triggers.CountTriggerTest triggerTest = new Entities.Triggers.CountTriggerTest();

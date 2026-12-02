@@ -6,13 +6,13 @@ using System.Reflection;
 
 namespace Blueprint.Entities.Triggers
 {
-    /// <summary>Collects the count and value rules declared by the registered entity contracts.</summary>
+    /// <summary>Collects the trigger rules declared by the registered entity contracts.</summary>
     internal sealed class EntityTriggerDeclarations
     {
-        /// <summary>Invokes attributed methods once per entity model and validates counter ownership.</summary>
+        /// <summary>Invokes attributed methods once per entity model and validates target ownership.</summary>
         /// <param name="contracts">The registered contracts including related entities.</param>
         /// <returns>The validated declarations.</returns>
-        /// <exception cref="InvalidOperationException">A declaration has an invalid signature, target or duplicate counter.</exception>
+        /// <exception cref="InvalidOperationException">A declaration has an invalid signature or target, or multiple rules maintain the same property.</exception>
         internal static EntityTriggerDeclarations Discover(IEnumerable<Type> contracts)
         {
             HashSet<Type> registered = contracts.ToHashSet();
@@ -57,6 +57,13 @@ namespace Blueprint.Entities.Triggers
                     throw new InvalidOperationException($"Multiple rules maintain '{rule.Entity.Name}.{rule.Target}'.");
                 }
             }
+            foreach (FirstValueTrigger rule in rules.FirstValues)
+            {
+                if (rule.Source == rule.Target || !registered.Contains(rule.Target) || !maintained.Add((rule.Target, rule.TargetProperty)))
+                {
+                    throw new InvalidOperationException($"Trigger '{rule.Name}' requires a registered parent entity distinct from its source and exclusive use of the target property.");
+                }
+            }
             HashSet<Type> rowTargets = new HashSet<Type>();
             foreach (DistinctRowsRule rule in rules.DistinctRows)
             {
@@ -93,6 +100,7 @@ namespace Blueprint.Entities.Triggers
         internal List<CountTrigger> Counts { get; } = new List<CountTrigger>();
         internal List<HierarchyLevelTrigger> HierarchyLevels { get; } = new List<HierarchyLevelTrigger>();
         internal List<ValueTrigger> Values { get; } = new List<ValueTrigger>();
+        internal List<FirstValueTrigger> FirstValues { get; } = new List<FirstValueTrigger>();
         internal List<DistinctRowsRule> DistinctRows { get; } = new List<DistinctRowsRule>();
     }
 }

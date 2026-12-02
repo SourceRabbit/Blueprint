@@ -176,6 +176,21 @@ namespace Blueprint.Database
                 }
             }
 
+            foreach (FirstValueTrigger rule in fEntityTypes.Triggers.FirstValues)
+            {
+                EntityTypeBuilder source = modelBuilder.Entity(fEntityTypes.Types[rule.Source]);
+                EntityTypeBuilder target = modelBuilder.Entity(fEntityTypes.Types[rule.Target]);
+                IMutableProperty? value = source.Metadata.FindProperty(rule.Value);
+                IMutableProperty? destination = target.Metadata.FindProperty(rule.TargetProperty);
+                if (source.Metadata.FindProperty(rule.OrderBy)?.ClrType != typeof(int) || value == null || destination == null || !destination.IsNullable
+                    || (Nullable.GetUnderlyingType(value.ClrType) ?? value.ClrType) != (Nullable.GetUnderlyingType(destination.ClrType) ?? destination.ClrType))
+                {
+                    throw new InvalidOperationException($"Trigger '{rule.Name}' requires a mapped integer sort column and compatible mapped value and nullable target columns.");
+                }
+                source.ToTable(table => table.UseSqlOutputClause(false));
+                target.Property(rule.TargetProperty).ValueGeneratedOnAddOrUpdate();
+            }
+
             foreach (ValueTrigger rule in fEntityTypes.Triggers.Values)
             {
                 EntityTypeBuilder target = modelBuilder.Entity(fEntityTypes.Types[rule.Entity]);

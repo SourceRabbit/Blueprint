@@ -8,6 +8,7 @@ Declare a trigger in C# when a stored value must stay in sync with other rows or
 - [MaintainCount](#maintaincount)
 - [MaintainHierarchyLevel](#maintainhierarchylevel)
 - [MaintainValue](#maintainvalue)
+- [MaintainFirstValue](#maintainfirstvalue)
 - [MaintainDistinctRows](#maintaindistinctrows)
 - [Registration and existing rows](#registration-and-existing-rows)
 - [Related topics](#related-topics)
@@ -161,6 +162,27 @@ public abstract class Product : BlueprintEntityDB
 With a net price of `100.00` and a rate of `24.00`, the stored price is `124.00`. Updating just the category’s `Rate` to `13.00` changes its `PriceMultiplier` to `1.1300` and the product’s `PriceWithVAT` to `113.00`. The same update reaches every product in that category. Changing a single product’s net price or assigning it a different VAT category recalculates that product’s price. SQL Server’s `nested triggers` option must be enabled for chained rules.
 
 The formula supports decimal literals, stored `decimal` or `decimal?` properties on the entity or a direct reference, and the operators `+`, `-`, `*` and `/`. SQL Server rounds the result to the destination column’s scale. A null net price produces a null result and a zero net price produces `0.00`. Give a required generated column a database default for the initial insert, as shown on `PriceMultiplier`. Formula dependencies must be acyclic.
+
+## MaintainFirstValue
+
+Declare `MaintainFirstValue` on a child entity to store a value from its first row on the parent. The following example copies the first photo's URL into a nullable, database-generated `Product.PrimaryImageURL` property.
+
+```csharp
+[EntityTriggers]
+public static void ConfigureTriggers(EntityTriggerBuilder<ProductPhoto> triggers)
+{
+    triggers.MaintainFirstValue<Product, string?>(
+        name: "TR_ProductPhotos_PrimaryImageURL",
+        foreignKey: photo => photo.ProductID,
+        orderBy: photo => photo.SortOrder,
+        value: photo => photo.URL,
+        target: product => product.PrimaryImageURL);
+}
+```
+
+Use a foreign key to the parent ID, a mapped integer sort column, and compatible mapped scalar columns for the value and the nullable target. Give the target a getter and mark it with `[DatabaseGenerated(DatabaseGeneratedOption.Computed)]`. The trigger sorts ascending by the specified column and then by the source ID. If the parent has no source rows, it stores `null`.
+
+SQL Server recalculates the affected parents after inserts, deletes, and changes to the foreign key, sort column, or value column. Moving a row refreshes both parents. Schema synchronization populates existing rows when it installs or repairs the trigger.
 
 ## MaintainDistinctRows
 

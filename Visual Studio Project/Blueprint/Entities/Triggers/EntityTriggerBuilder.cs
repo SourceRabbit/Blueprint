@@ -32,6 +32,21 @@ namespace Blueprint.Entities.Triggers
             fTriggers.Counts.Add(new CountTrigger(name, typeof(TEntity), typeof(TTarget), GetProperty(foreignKey), GetProperty(counter), include));
         }
 
+        /// <summary>Copies a value from the first source row to its parent, or clears it when no source rows remain.</summary>
+        /// <typeparam name="TTarget">The entity referenced by the source foreign key.</typeparam>
+        /// <typeparam name="TValue">The shared scalar value type, including null for a missing source row.</typeparam>
+        /// <param name="name">The SQL trigger name, unique within the source schema.</param>
+        /// <param name="foreignKey">The source property referencing the target's ID.</param>
+        /// <param name="orderBy">The integer source property to sort ascending, with the source ID breaking ties.</param>
+        /// <param name="value">The stored scalar property to copy from the selected source row.</param>
+        /// <param name="target">The nullable stored property to maintain on the parent.</param>
+        /// <exception cref="ArgumentException">The name or a property selector is invalid.</exception>
+        public void MaintainFirstValue<TTarget, TValue>(string name, Expression<Func<TEntity, long?>> foreignKey, Expression<Func<TEntity, int>> orderBy, Expression<Func<TEntity, TValue>> value, Expression<Func<TTarget, TValue>> target) where TTarget : BlueprintEntity
+        {
+            ValidateName(name);
+            fTriggers.FirstValues.Add(new FirstValueTrigger(name, typeof(TEntity), typeof(TTarget), GetProperty(foreignKey), GetProperty(orderBy), GetProperty(value), GetProperty(target)));
+        }
+
         /// <summary>Maintains the depth of each node when a hierarchy is inserted or reparented.</summary>
         /// <param name="name">The trigger name, unique within the entity's SQL schema.</param>
         /// <param name="parentID">The nullable foreign key referencing another row of this entity.</param>
