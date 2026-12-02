@@ -12,7 +12,7 @@
 
 ## Deletion
 
-The contract defines `Delete(string path)`, where `path` is the location returned by `Save`. Deletion in the current local provider is unimplemented.
+Pass the location returned by `Save` to `Delete(string path)`. The method deletes the file if it exists. An invalid storage path raises `ArgumentException`.
 
 ## Related topics
 

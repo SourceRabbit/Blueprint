@@ -32,7 +32,9 @@ The same relative path appears on disk beneath `wwwroot/uploads`. The timestamp 
 3. The file name consists of the remaining 60 hash digits, a hyphen, the UTC Unix timestamp in milliseconds, and the original extension with its case preserved. An extensionless name produces an extensionless file when the storage settings allow it.
 4. The provider writes the bytes to a temporary file in the second directory and moves it to the final name once the write completes. Saving identical bytes with the same extension in the same millisecond produces the same URL and replaces the file at that path.
 
-`LocalFileStorage.Delete` currently leaves the stored file on disk.
+## Delete a file
+
+Pass the exact URL returned by `Save` to `Delete`. The provider resolves it beneath `RootPath` and removes the file. If the file is already absent, the call succeeds. An invalid URL raises `ArgumentException`.
 
 ## Related topics
 

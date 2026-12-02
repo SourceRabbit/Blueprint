@@ -96,10 +96,55 @@ namespace Storage.Files
             }
         }
 
-        /// <summary>Placeholder for deleting a stored file. The current implementation performs no file operations.</summary>
-        /// <param name="path">The file location returned by <see cref="Save"/>.</param>
+        /// <summary>Deletes the stored file if it exists.</summary>
+        /// <param name="path">The public URL returned by <see cref="Save"/>.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="path"/> is null.</exception>
+        /// <exception cref="ArgumentException">The URL does not match the storage path format.</exception>
+        /// <exception cref="IOException">A storage subdirectory is a link or an I/O error occurs.</exception>
+        /// <exception cref="UnauthorizedAccessException">Access to the storage location is denied.</exception>
         public override void Delete(string path)
         {
+            ArgumentException.ThrowIfNullOrWhiteSpace(path);
+
+            string publicPrefix = PublicBaseURL.TrimEnd('/') + "/";
+            if (!path.StartsWith(publicPrefix, StringComparison.Ordinal))
+            {
+                throw new ArgumentException("The URL is outside this storage location.", nameof(path));
+            }
+
+            string relativeUrl = path[publicPrefix.Length..];
+            if (!System.Text.RegularExpressions.Regex.IsMatch(relativeUrl, @"\A[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{60}--?[0-9]+(?:\.[^/.]+)?\z"))
+            {
+                throw new ArgumentException("The URL does not match a stored file path.", nameof(path));
+            }
+
+            string[] segments = relativeUrl.Split('/');
+            string fileName = Uri.UnescapeDataString(segments[2]);
+            if (fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || !string.Equals(Uri.EscapeDataString(fileName), segments[2], StringComparison.Ordinal))
+            {
+                throw new ArgumentException("The URL contains an invalid file name.", nameof(path));
+            }
+
+            string firstDirectory = Path.Combine(Path.GetFullPath(RootPath), segments[0]);
+            string secondDirectory = Path.Combine(firstDirectory, segments[1]);
+
+            lock (fSaveLock)
+            {
+                try
+                {
+                    if ((File.GetAttributes(firstDirectory) & FileAttributes.ReparsePoint) != 0 ||
+                        (File.GetAttributes(secondDirectory) & FileAttributes.ReparsePoint) != 0)
+                    {
+                        throw new IOException("Storage subdirectories cannot be file system links.");
+                    }
+
+                    File.Delete(Path.Combine(secondDirectory, fileName));
+                }
+                catch (IOException exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    // The file or one of its parent directories is already absent.
+                }
+            }
         }
 
         /// <summary>Gets the local storage directory supplied to the constructor.</summary>
