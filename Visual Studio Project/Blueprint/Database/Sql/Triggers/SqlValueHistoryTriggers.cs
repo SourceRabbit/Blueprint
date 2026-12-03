@@ -169,7 +169,7 @@ namespace Blueprint.Database.Sql.Triggers
                 """;
         }
 
-        /// <summary>Stores the minimum for the changed rows using their current value and recent history.</summary>
+        /// <summary>Stores the minimum for the changed rows using recent history and optionally their current value.</summary>
         /// <param name="sql">The SQL Server identifier helper.</param>
         /// <param name="history">The mapped source and history columns.</param>
         /// <param name="minimum">The target and UTC window for the calculation.</param>
@@ -187,6 +187,15 @@ namespace Blueprint.Database.Sql.Triggers
             string targetColumn = sql.DelimitIdentifier(target.GetColumnName(history.SourceTable)!);
             string daysBack = (minimum.Days - 1).ToString(CultureInfo.InvariantCulture);
             string firstHistoryDate = $"DATEADD(day, -CASE WHEN {daysBack} < @availableDays THEN {daysBack} ELSE @availableDays END, @historyDate)";
+            string minimumValue = minimum.IncludeToday
+                ? """
+                        CASE
+                            WHEN changes.NewValue IS NULL THEN past.HistoryMinimum
+                            WHEN past.HistoryMinimum IS NULL OR changes.NewValue < past.HistoryMinimum THEN changes.NewValue
+                            ELSE past.HistoryMinimum
+                        END
+                    """
+                : "    past.HistoryMinimum";
             return $"""
                     UPDATE source SET {targetColumn} = calculated.MinimumValue
                     FROM {history.SourceName} AS source
@@ -198,11 +207,7 @@ namespace Blueprint.Database.Sql.Triggers
                             AND history.{history.Date} >= {firstHistoryDate} AND history.{history.Date} < @historyDate
                     ) AS past
                     CROSS APPLY (VALUES (
-                        CASE
-                            WHEN changes.NewValue IS NULL THEN past.HistoryMinimum
-                            WHEN past.HistoryMinimum IS NULL OR changes.NewValue < past.HistoryMinimum THEN changes.NewValue
-                            ELSE past.HistoryMinimum
-                        END
+                    {minimumValue}
                     )) AS calculated(MinimumValue)
                     WHERE EXISTS (SELECT calculated.MinimumValue EXCEPT SELECT source.{targetColumn});
                 """;

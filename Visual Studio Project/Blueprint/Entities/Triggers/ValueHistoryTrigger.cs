@@ -7,6 +7,6 @@ namespace Blueprint.Entities.Triggers
     internal sealed record ValueHistoryTrigger(string Name, Type Source, Type History, string SourceValue, string HistoryForeignKey, string HistoryDate, string HistoryValue,
         ValueHistoryMinimum? Minimum = null);
 
-    /// <summary>The source property and UTC window for a maintained minimum.</summary>
-    internal sealed record ValueHistoryMinimum(string Target, int Days);
+    /// <summary>The target, UTC window and inclusion of the current value for a maintained minimum.</summary>
+    internal sealed record ValueHistoryMinimum(string Target, int Days, bool IncludeToday = true);
 }

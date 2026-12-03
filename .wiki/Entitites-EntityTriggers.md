@@ -204,11 +204,13 @@ triggers.TriggerSequence(
             historyForeignKey: history => history.ProductID,
             historyDate: history => history.PriceDate,
             historyValue: history => history.NetPrice)
-            .MaintainMinimum(target: product => product.Lowest30DaysNetPrice, days: 30);
+            .MaintainMinimum(target: product => product.Lowest30DaysNetPrice, days: 30, includeToday: false);
     });
 ```
 
 The sequence writes the daily history first. `MaintainMinimum` can then read those rows in the same transaction. Each call appends a step, so the sequence can write to another history table or maintain another minimum with its own destination and window. The same mapping requirements as `MaintainValueHistory` apply. An insert, an update that leaves the watched value equal to its previous value, or a trigger reinstall leaves the history and stored minimum as they were.
+
+By default, the minimum includes today's current value. Pass `includeToday: false` to use only earlier dates within the same window. With `days: 30`, this considers the preceding 29 UTC dates and stores `null` when the window has no earlier price.
 
 ## MaintainFirstValue
 

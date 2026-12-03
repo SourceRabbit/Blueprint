@@ -58,13 +58,26 @@ namespace Blueprint.Entities.Triggers
             /// <exception cref="ArgumentOutOfRangeException">The window is less than one day.</exception>
             public ValueHistoryStep MaintainMinimum(Expression<Func<TEntity, decimal?>> target, int days)
             {
+                return MaintainMinimum(target, days, includeToday: true);
+            }
+
+            /// <summary>Appends a step that stores the minimum of recent history, optionally including the current value.</summary>
+            /// <param name="target">The nullable decimal property that receives the minimum.</param>
+            /// <param name="days">The number of UTC dates in the window, counting today as its last date.</param>
+            /// <param name="includeToday">Whether the current value participates in the minimum.</param>
+            /// <returns>The same history for declaring additional steps.</returns>
+            /// <exception cref="ArgumentException">The watched type or target selector is invalid.</exception>
+            /// <exception cref="ArgumentNullException">The target selector is null.</exception>
+            /// <exception cref="ArgumentOutOfRangeException">The window is less than one day.</exception>
+            public ValueHistoryStep MaintainMinimum(Expression<Func<TEntity, decimal?>> target, int days, bool includeToday)
+            {
                 ArgumentOutOfRangeException.ThrowIfNegativeOrZero(days);
                 if (typeof(TValue) != typeof(decimal) && typeof(TValue) != typeof(decimal?))
                 {
                     throw new ArgumentException("A history minimum requires a decimal or nullable decimal watched value.", nameof(target));
                 }
 
-                ValueHistoryMinimum minimum = new ValueHistoryMinimum(EntityTriggerBuilder<TEntity>.GetProperty(target), days);
+                ValueHistoryMinimum minimum = new ValueHistoryMinimum(EntityTriggerBuilder<TEntity>.GetProperty(target), days, includeToday);
                 fSteps.Add(new MaintainHistoryMinimumStep(fHistory, minimum));
                 return this;
             }

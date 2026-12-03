@@ -25,6 +25,9 @@ namespace Blueprint.Tests.Entities.Triggers
         [Precision(18, 2), DatabaseGenerated(DatabaseGeneratedOption.Computed)]
         public abstract decimal? TodayPrice { get; }
 
+        [Precision(18, 2), DatabaseGenerated(DatabaseGeneratedOption.Computed)]
+        public abstract decimal? PreviousLowestPrice { get; }
+
         public abstract int Stock { get; set; }
 
         /// <summary>Records changes to the price by UTC date and maintains the 30-day minimum.</summary>
@@ -39,7 +42,8 @@ namespace Blueprint.Tests.Entities.Triggers
                 {
                     sequence.MaintainValueHistory<ValueHistoryEntry>(row => row.SampleID, row => row.PriceDate, row => row.Price)
                         .MaintainMinimum(row => row.LowestPrice, 30)
-                        .MaintainMinimum(row => row.TodayPrice, 1);
+                        .MaintainMinimum(row => row.TodayPrice, 1)
+                        .MaintainMinimum(row => row.PreviousLowestPrice, 30, includeToday: false);
                 });
         }
     }
@@ -126,6 +130,7 @@ namespace Blueprint.Tests.Entities.Triggers
                     Assert(history.Single(row => row.PriceDate == today.AddDays(-29)).Price == 90.00m, "Older dates must retain their values.");
                     Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().LowestPrice == 90.00m, "The minimum must include day 29, exclude day 30 and skip nulls.");
                     Assert(ValueHistorySample.Where(row => row.ID == second.ID).Single().LowestPrice == 7.50m, "The minimum must include the current value.");
+                    Assert(ValueHistorySample.Where(row => row.ID == second.ID).Single().PreviousLowestPrice == null, "A minimum that excludes today must stay null when earlier values are missing.");
 
                     ValueHistorySample third = ValueHistorySample.Create();
                     ValueHistorySample.Insert(third);
@@ -143,6 +148,7 @@ namespace Blueprint.Tests.Entities.Triggers
                     Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().LowestPrice == null, "Repairing the trigger must leave the minimum unchanged.");
                     SqlTestHelper.Execute(connection, $"UPDATE dbo.value_history_samples SET sample_price = 80.00 WHERE ID = {firstID};");
                     Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().LowestPrice == 80.00m, "A repaired trigger must resume updating the minimum on actual changes.");
+                    Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().PreviousLowestPrice == 90.00m, "Excluding today must skip the new lower price and keep the minimum of the preceding 29 dates.");
                 }
                 Console.WriteLine($"Value history trigger tests passed: {getAssertionCount()} assertions.");
             }
