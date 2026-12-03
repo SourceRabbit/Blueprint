@@ -30,6 +30,7 @@ The database name, connection settings, languages, and pool size are fixed at co
 | [ConnectionString](#connectionstring) | Gets the connection settings stored by the provider. |
 | [Languages](#languages) | Gets the independent, read-only language configuration. |
 | [TransactionFactory](#transactionfactory) | Gets this database instance's factory for creating and executing transactions. |
+| [LockFactory](#lockfactory) | Gets this database instance's factory for locks shared across servers. |
 | [RAMCacheRefreshInterval](#ramcacherefreshinterval) | Gets or sets the polling interval for external changes to cached data. |
 
 ### ACTIVE_INSTANCE and GetContext
@@ -75,11 +76,36 @@ Use `database.Languages` to inspect the configured languages. Changing the list 
 
 ### TransactionFactory
 
-**Type:** `Blueprint.Database.TransactionFactory.TransactionFactory`. **Access:** read-only.
+**Type:** `Blueprint.Database.TransactionFactory.DatabaseTransactionFactory`. **Access:** read-only.
 
 The factory owned by this database instance for creating and executing `DatabaseTransaction` objects. Repeated reads of `database.TransactionFactory` return the same factory. Transactions created by it belong to this database instance.
 
 Use `CreateNewTransaction()` to prepare queued writes and `ExecuteTransactionAsync(...)` to execute them with commit or rollback. Reading this property alone does not start a transaction. See [Transactions](Database-Transactions.md) for supported operations, preparation callbacks, validation, and examples.
+
+### LockFactory
+
+The `LockFactory` property exposes a `DatabaseLockFactory` from the `Blueprint.Database.LockFactory` namespace. With `SqlDatabase`, servers coordinate through the same SQL Server database and use the same case-sensitive lock key.
+
+`Acquire(string key, int leaseDurationMilliseconds)` waits for the named lock and returns a `DatabaseLock`. Pass a positive lease duration in milliseconds. Acquire the lock before starting a database operation or an ambient `TransactionScope`. The `using` block releases it when the work finishes, including when an exception is thrown.
+
+Blueprint renews the lease automatically while the lock is held. Each successful renewal extends the lease by the supplied duration. If the lease expires, another server can acquire the lock. Allow enough time for the renewal to reach SQL Server before expiry. `IsLost` reports lease loss detected by the lock handle.
+
+Use `lease.Protect(transaction)` to verify ownership in the same SQL transaction as the writes. If ownership has been lost, the transaction rolls back. Keep the lock held until `ExecuteTransactionAsync` completes.
+
+For example, with an initialized `SqlDatabase` referenced by `database` and a registered `Product` instance ready to save in `product`, use a shared key and a 30-second lease. [Product contract](Database-EShopCheckoutTutorial.md#define-a-contract)
+
+```csharp
+using Blueprint.Database.LockFactory;
+using Blueprint.Database.TransactionFactory;
+
+using (DatabaseLock lease = database.LockFactory.Acquire("ProductPrice.Update", 30_000))
+{
+    DatabaseTransaction transaction = database.TransactionFactory.CreateNewTransaction();
+    transaction.AddUpdate(product);
+    lease.Protect(transaction);
+    await database.TransactionFactory.ExecuteTransactionAsync(transaction);
+}
+```
 
 ### RAMCacheRefreshInterval
 

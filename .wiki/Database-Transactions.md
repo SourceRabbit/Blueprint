@@ -6,7 +6,7 @@ There are no consumer-managed begin, commit, or rollback steps. The factory is t
 
 ## Public API
 
-Import `Blueprint.Database.TransactionFactory` for `TransactionFactory` and `DatabaseTransaction`, and `Blueprint.Entities` for the Entity API.
+Import `Blueprint.Database.TransactionFactory` for `DatabaseTransactionFactory` and `DatabaseTransaction`, and `Blueprint.Entities` for the Entity API.
 
 Select a member to jump to its description and example. Creating a transaction or adding operations does not execute them; `ExecuteTransactionAsync` starts execution.
 
@@ -53,12 +53,12 @@ Reads performed before `ExecuteTransactionAsync` are outside the SQL transaction
 
 ### TransactionFactory
 
-**Type:** `TransactionFactory`. **Access:** read-only property on `BlueprintDatabase`.
+**Type:** `DatabaseTransactionFactory`. **Access:** read-only property on `BlueprintDatabase`.
 
 The factory belongs to one database instance and is reused when the property is read again. Reading it does not open a SQL transaction.
 
 ```csharp
-TransactionFactory factory = database.TransactionFactory;
+DatabaseTransactionFactory factory = database.TransactionFactory;
 DatabaseTransaction transaction = factory.CreateNewTransaction();
 ```
 

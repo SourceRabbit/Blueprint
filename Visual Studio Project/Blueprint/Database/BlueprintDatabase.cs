@@ -4,10 +4,11 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Blueprint.Entities;
+using Blueprint.Database.LockFactory;
 using Blueprint.Database.Queries;
 using Blueprint.Database.Sql;
 using Blueprint.Database.Sql.RAMCache;
-using DatabaseTransactionFactory = Blueprint.Database.TransactionFactory.TransactionFactory;
+using Blueprint.Database.TransactionFactory;
 using Blueprint.Fundamentals;
 using Blueprint.Localization;
 using System.Data.Common;
@@ -29,6 +30,7 @@ namespace Blueprint.Database
         private bool fModelChanged = true;
         private readonly IReadOnlyList<BlueprintLanguage> fLanguages;
         private readonly DatabaseTransactionFactory fTransactionFactory;
+        private readonly DatabaseLockFactory fLockFactory;
         private TimeSpan fRAMCacheRefreshInterval = TimeSpan.FromSeconds(1);
         private protected SqlEntityCache? fRAMCache;
         protected readonly object fSyncRoot = new object();
@@ -61,6 +63,7 @@ namespace Blueprint.Database
             fActiveInstance = this;
          
             fTransactionFactory = new DatabaseTransactionFactory();
+            fLockFactory = new DatabaseLockFactory(this);
         }
 
         /// <summary>Executes provider-specific SQL on an independent connection without returning a result set.</summary>
@@ -78,6 +81,22 @@ namespace Blueprint.Database
         /// <exception cref="ObjectDisposedException">The database has been disposed.</exception>
         /// <exception cref="DbException">The provider cannot open the connection or execute the command.</exception>
         public abstract int ExecuteNonQuery(string commandText, IReadOnlyList<DbParameter>? parameters = null, int? commandTimeoutSeconds = null);
+
+        /// <summary>Validates that a shared lock can be acquired without holding a context or application transaction.</summary>
+        /// <exception cref="InvalidOperationException">The caller is inside an existing database operation or ambient transaction.</exception>
+        /// <exception cref="ObjectDisposedException">The database has been disposed.</exception>
+        internal void EnsureLockAcquisitionAllowed()
+        {
+            if (IsExecutingOperation || Monitor.IsEntered(fSyncRoot) || System.Transactions.Transaction.Current != null)
+            {
+                throw new InvalidOperationException("Acquire database locks before starting a database operation or TransactionScope.");
+            }
+
+            lock (fSyncRoot)
+            {
+                ObjectDisposedException.ThrowIf(fIsDisposed, this);
+            }
+        }
 
         /// <summary>Registers a batch of entity contracts and synchronizes the schema and RAM cache once.</summary>
         /// <param name="entityTypes">The contracts, supplied individually or as a collection.</param>
@@ -449,6 +468,15 @@ namespace Blueprint.Database
             get
             {
                 return fTransactionFactory;
+            }
+        }
+
+        /// <summary>This database instance's factory for named locks shared across processes.</summary>
+        public DatabaseLockFactory LockFactory
+        {
+            get
+            {
+                return fLockFactory;
             }
         }
 

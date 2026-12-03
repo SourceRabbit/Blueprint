@@ -179,7 +179,7 @@ namespace Blueprint.Tests.Lifecycle
         /// <exception cref="Exception">Αποτυγχάνει έλεγχος ασφάλειας transaction.</exception>
         private void CheckTransactionLifecycle()
         {
-            TransactionFactory factory;
+            DatabaseTransactionFactory factory;
             using (ModelDatabase database = new ModelDatabase(CreateLanguages()))
             {
                 factory = database.TransactionFactory;

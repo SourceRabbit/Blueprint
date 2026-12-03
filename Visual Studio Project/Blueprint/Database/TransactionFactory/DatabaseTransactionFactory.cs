@@ -12,10 +12,10 @@ namespace Blueprint.Database.TransactionFactory
 {
     /// <summary>Creates and executes transactions for the same database with an exclusive pooled context and automatic commit or rollback.</summary>
     /// <remarks>Each BlueprintDatabase owns an instance. Each execution reserves its own context; synchronous callback queries reuse that context.</remarks>
-    public sealed class TransactionFactory
+    public sealed class DatabaseTransactionFactory
     {
         /// <summary>Creates a factory that resolves the active database when an operation is requested.</summary>
-        internal TransactionFactory()
+        internal DatabaseTransactionFactory()
         {
         }
 

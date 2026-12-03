@@ -32,6 +32,7 @@ This manual describes the consumer API available in this repository. Examples ta
 - Reading and Writing Data
   - [Query Executors](Database-QueryExecutors.md): the shared LINQ API and per-entity DB/RAM execution, including mixed AutoInclude graphs.
   - [Transactions](Database-Transactions.md): group writes, prepare operations, validate before commit, and handle rollback or cancellation.
+- [Lock Factory](Database-BlueprintDatabase.md#lockfactory) coordinates work across servers that share a SQL Server database.
 - Caching
   - [RAM Caching](Database-RAMCaching.md): cache selected tables and synchronize committed SQL changes.
 - Tutorials

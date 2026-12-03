@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Nikolaos Siatras
 // SPDX-License-Identifier: MIT
 
+using Blueprint.Database.LockFactory;
 using Blueprint.Database.Sql.Triggers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -27,6 +28,7 @@ namespace Blueprint.Database.Sql
             // Nonnegative return codes indicate success; negative codes abort initialization through the THROW below.
             // This lock is acquired only during schema synchronization and uses a separate resource from SqlLog's "Blueprint.Log.Schema" lock.
             context.Database.ExecuteSqlRaw("DECLARE @result int; EXEC @result = sys.sp_getapplock @Resource = N'Blueprint.Schema', @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 30000; IF @result < 0 THROW 51000, 'Could not acquire the Blueprint schema lock.', 1;");
+            SqlDatabaseLock.Initialize(context);
             var model = context.GetService<IDesignTimeModel>().Model;
             var relationalModel = model.GetRelationalModel();
             var operations = context.GetService<IMigrationsModelDiffer>().GetDifferences(null, relationalModel);
