@@ -9,6 +9,7 @@ Declare a trigger in C# when a stored value must stay in sync with other rows or
 - [MaintainHierarchyLevel](#maintainhierarchylevel)
 - [MaintainValue](#maintainvalue)
 - [MaintainValueHistory](#maintainvaluehistory)
+- [TriggerSequence](#triggersequence)
 - [MaintainFirstValue](#maintainfirstvalue)
 - [MaintainDistinctRows](#maintaindistinctrows)
 - [Registration and existing rows](#registration-and-existing-rows)
@@ -183,7 +184,31 @@ public static void ConfigureTriggers(EntityTriggerBuilder<Product> triggers)
 
 Register both entities. The history entity needs a required foreign key to the source ID, a mapped `DateOnly` column, and a unique index covering those two columns. Use the same SQL type for both value columns, and make the history value nullable if the source value is nullable.
 
-History starts with the first update that changes the value, including a change to or from `null`. Further changes on the same UTC date replace that day's value. The trigger runs in the source update's transaction and preserves earlier dates. Installing or repairing the trigger leaves existing history rows as they are.
+History starts with the first update that changes the value, including a change to or from `null`. The trigger writes the new value for today in UTC and fills a missing yesterday row with the value just before the update. Further changes on the same UTC date replace today's value and preserve any existing yesterday row. These writes run in the source update's transaction. Installing or repairing the trigger preserves existing history rows.
+
+For decimal values, add `minimumTarget: product => product.Lowest30DaysNetPrice` and `minimumDays: 30` to store the minimum on the source entity. Use a nullable decimal property with the same SQL precision and scale as the source value. The window includes the current value for today and the recorded values from the preceding 29 UTC dates. The calculation ignores `null` values and stores `null` if there is no value in the window.
+
+A new source row has empty history and a null minimum until its watched value changes. The passage of time alone does not run this trigger.
+
+## TriggerSequence
+
+Use `TriggerSequence` to declare ordered steps that share one watched property. Blueprint runs them in a single `AFTER UPDATE` trigger, within the transaction that changed the property.
+
+```csharp
+triggers.TriggerSequence(
+    name: "TR_Sequence_Products_NetPriceChanged",
+    whenChanged: product => product.NetPrice,
+    steps: sequence =>
+    {
+        sequence.MaintainValueHistory<ProductPriceHistory>(
+            historyForeignKey: history => history.ProductID,
+            historyDate: history => history.PriceDate,
+            historyValue: history => history.NetPrice)
+            .MaintainMinimum(target: product => product.Lowest30DaysNetPrice, days: 30);
+    });
+```
+
+The sequence writes the daily history first. `MaintainMinimum` can then read those rows in the same transaction. Each call appends a step, so the sequence can write to another history table or maintain another minimum with its own destination and window. The same mapping requirements as `MaintainValueHistory` apply. An insert, an update that leaves the watched value equal to its previous value, or a trigger reinstall leaves the history and stored minimum as they were.
 
 ## MaintainFirstValue
 

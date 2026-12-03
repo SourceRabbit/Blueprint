@@ -77,11 +77,16 @@ namespace Blueprint.Entities.Triggers
             {
                 throw new InvalidOperationException("Distinct-row sources and targets must be registered, and maintained tables cannot be changed sources.");
             }
-            foreach (ValueHistoryTrigger rule in rules.ValueHistories)
+            foreach (TriggerSequenceStep step in rules.GetValueHistorySteps())
             {
-                if (rule.Source == rule.History || !registered.Contains(rule.History) || !rowTargets.Add(rule.History))
+                ValueHistoryTrigger rule = step.History;
+                if (step is WriteValueHistoryStep && (rule.Source == rule.History || !registered.Contains(rule.History) || !rowTargets.Add(rule.History)))
                 {
                     throw new InvalidOperationException($"Trigger '{rule.Name}' requires exclusive use of a registered history entity distinct from its source.");
+                }
+                if (step is MaintainHistoryMinimumStep minimum && !maintained.Add((rule.Source, minimum.Minimum.Target)))
+                {
+                    throw new InvalidOperationException($"Multiple rules maintain '{rule.Source.Name}.{minimum.Minimum.Target}'.");
                 }
             }
             rules.RequiresNestedTriggers = rules.Values.Any(rule => rule.Inputs.Any(input =>
@@ -103,6 +108,22 @@ namespace Blueprint.Entities.Triggers
             return rules;
         }
 
+        /// <summary>Enumerates history writes and minimum updates for model validation and configuration.</summary>
+        internal IEnumerable<TriggerSequenceStep> GetValueHistorySteps()
+        {
+            return ValueHistories.SelectMany(ExpandValueHistory).Concat(Sequences.SelectMany(sequence => sequence.Steps));
+        }
+
+        /// <summary>Converts a standalone history declaration to its ordered operations.</summary>
+        internal static IEnumerable<TriggerSequenceStep> ExpandValueHistory(ValueHistoryTrigger rule)
+        {
+            yield return new WriteValueHistoryStep(rule);
+            if (rule.Minimum != null)
+            {
+                yield return new MaintainHistoryMinimumStep(rule, rule.Minimum);
+            }
+        }
+
         internal bool RequiresNestedTriggers { get; private set; }
         internal List<CountTrigger> Counts { get; } = new List<CountTrigger>();
         internal List<HierarchyLevelTrigger> HierarchyLevels { get; } = new List<HierarchyLevelTrigger>();
@@ -110,5 +131,6 @@ namespace Blueprint.Entities.Triggers
         internal List<FirstValueTrigger> FirstValues { get; } = new List<FirstValueTrigger>();
         internal List<DistinctRowsRule> DistinctRows { get; } = new List<DistinctRowsRule>();
         internal List<ValueHistoryTrigger> ValueHistories { get; } = new List<ValueHistoryTrigger>();
+        internal List<TriggerSequenceRule> Sequences { get; } = new List<TriggerSequenceRule>();
     }
 }

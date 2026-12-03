@@ -96,7 +96,7 @@ namespace Blueprint.Entities.Triggers
             fTriggers.Values.Add(new ValueTrigger(name, typeof(TEntity), GetProperty(target), value));
         }
 
-        /// <summary>Records the last actual change to a stored value for each source row and UTC date.</summary>
+        /// <summary>Records today's value on each actual change and fills a missing previous UTC date with the value before the change.</summary>
         /// <typeparam name="THistory">The registered entity that stores the history rows.</typeparam>
         /// <typeparam name="TValue">The mapped scalar type shared by the source and history values.</typeparam>
         /// <param name="name">The trigger name, unique within the source's SQL schema.</param>
@@ -115,6 +115,55 @@ namespace Blueprint.Entities.Triggers
                 GetProperty(historyForeignKey), GetProperty(historyDate), GetProperty(historyValue)));
         }
 
+        /// <summary>On an actual value change, records daily history and maintains the lowest decimal value in a UTC window.</summary>
+        /// <typeparam name="THistory">The registered history entity.</typeparam>
+        /// <typeparam name="TValue">The decimal or nullable decimal stored by the source and history entities.</typeparam>
+        /// <param name="name">The trigger name, unique within the source's SQL schema.</param>
+        /// <param name="sourceValue">The stored value to watch for changes.</param>
+        /// <param name="historyForeignKey">The required foreign key to the source entity's ID.</param>
+        /// <param name="historyDate">The UTC date, uniquely indexed together with the foreign key.</param>
+        /// <param name="historyValue">The writable history property that receives the new value.</param>
+        /// <param name="minimumTarget">The nullable stored decimal property on the source that receives the minimum.</param>
+        /// <param name="minimumDays">The positive number of UTC dates to consider, including today.</param>
+        /// <exception cref="ArgumentException">The name, value type, or a property selector is invalid.</exception>
+        /// <exception cref="ArgumentNullException">A property selector is null.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">The window is less than one day.</exception>
+        public void MaintainValueHistory<THistory, TValue>(string name, Expression<Func<TEntity, TValue>> sourceValue,
+            Expression<Func<THistory, long>> historyForeignKey, Expression<Func<THistory, DateOnly>> historyDate,
+            Expression<Func<THistory, TValue>> historyValue, Expression<Func<TEntity, decimal?>> minimumTarget, int minimumDays) where THistory : BlueprintEntity
+        {
+            ValidateName(name);
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(minimumDays);
+            if (typeof(TValue) != typeof(decimal) && typeof(TValue) != typeof(decimal?))
+            {
+                throw new ArgumentException("A history minimum requires a decimal or nullable decimal source value.", nameof(sourceValue));
+            }
+
+            ValueHistoryMinimum minimum = new ValueHistoryMinimum(GetProperty(minimumTarget), minimumDays);
+            fTriggers.ValueHistories.Add(new ValueHistoryTrigger(name, typeof(TEntity), typeof(THistory), GetProperty(sourceValue),
+                GetProperty(historyForeignKey), GetProperty(historyDate), GetProperty(historyValue), minimum));
+        }
+
+        /// <summary>Declares ordered SQL steps that run in one trigger when the watched value changes.</summary>
+        /// <typeparam name="TValue">The type of the watched value.</typeparam>
+        /// <param name="name">The trigger name, unique within the source's SQL schema.</param>
+        /// <param name="whenChanged">The stored source property to compare before and after the update.</param>
+        /// <param name="steps">The steps to register in execution order.</param>
+        /// <exception cref="ArgumentException">The name or selector is invalid, or the sequence has no steps.</exception>
+        /// <exception cref="ArgumentNullException">The selector or the step configuration is null.</exception>
+        public void TriggerSequence<TValue>(string name, Expression<Func<TEntity, TValue>> whenChanged, Action<TriggerSequenceBuilder<TEntity, TValue>> steps)
+        {
+            ValidateName(name);
+            ArgumentNullException.ThrowIfNull(steps);
+            List<TriggerSequenceStep> orderedSteps = new List<TriggerSequenceStep>();
+            steps(new TriggerSequenceBuilder<TEntity, TValue>(name, GetProperty(whenChanged), orderedSteps));
+            if (orderedSteps.Count == 0)
+            {
+                throw new ArgumentException("A trigger sequence must declare at least one step.", nameof(steps));
+            }
+            fTriggers.Sequences.Add(new TriggerSequenceRule(name, orderedSteps.ToArray()));
+        }
+
         /// <summary>Validates a SQL Server trigger identifier before registration.</summary>
         internal static void ValidateName(string name)
         {
@@ -129,7 +178,7 @@ namespace Blueprint.Entities.Triggers
         /// <param name="selector">The source or target selector.</param>
         /// <returns>The mapped property's CLR name.</returns>
         /// <exception cref="ArgumentException">The selector is not a direct property access.</exception>
-        private static string GetProperty(LambdaExpression selector)
+        internal static string GetProperty(LambdaExpression selector)
         {
             ArgumentNullException.ThrowIfNull(selector);
             Expression body = selector.Body;

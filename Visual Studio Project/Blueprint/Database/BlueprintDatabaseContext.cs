@@ -211,9 +211,20 @@ namespace Blueprint.Database
                 modelBuilder.Entity(fEntityTypes.Types[source]).ToTable(table => table.UseSqlOutputClause(false));
             }
 
-            foreach (ValueHistoryTrigger rule in fEntityTypes.Triggers.ValueHistories)
+            foreach (TriggerSequenceStep step in fEntityTypes.Triggers.GetValueHistorySteps())
             {
-                modelBuilder.Entity(fEntityTypes.Types[rule.Source]).ToTable(table => table.UseSqlOutputClause(false));
+                ValueHistoryTrigger rule = step.History;
+                EntityTypeBuilder source = modelBuilder.Entity(fEntityTypes.Types[rule.Source]);
+                source.ToTable(table => table.UseSqlOutputClause(false));
+                if (step is MaintainHistoryMinimumStep minimum)
+                {
+                    IMutableProperty? target = source.Metadata.FindProperty(minimum.Minimum.Target);
+                    if (target == null || !target.IsNullable || target.ClrType != typeof(decimal?))
+                    {
+                        throw new InvalidOperationException($"Trigger '{rule.Name}' requires a mapped nullable decimal minimum target.");
+                    }
+                    source.Property(minimum.Minimum.Target).ValueGeneratedOnAddOrUpdate();
+                }
             }
 
             foreach (HierarchyLevelTrigger rule in fEntityTypes.Triggers.HierarchyLevels)

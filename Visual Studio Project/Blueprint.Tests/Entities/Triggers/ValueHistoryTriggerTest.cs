@@ -19,15 +19,28 @@ namespace Blueprint.Tests.Entities.Triggers
         [Column("sample_price"), Precision(18, 2)]
         public abstract decimal? Price { get; set; }
 
+        [Column("lowest_price"), Precision(18, 2), DatabaseGenerated(DatabaseGeneratedOption.Computed)]
+        public abstract decimal? LowestPrice { get; }
+
+        [Precision(18, 2), DatabaseGenerated(DatabaseGeneratedOption.Computed)]
+        public abstract decimal? TodayPrice { get; }
+
         public abstract int Stock { get; set; }
 
-        /// <summary>Records changes to the price by UTC date.</summary>
+        /// <summary>Records changes to the price by UTC date and maintains the 30-day minimum.</summary>
         /// <param name="triggers">The source entity trigger builder.</param>
         [EntityTriggers]
         public static void ConfigureTriggers(EntityTriggerBuilder<ValueHistorySample> triggers)
         {
-            triggers.MaintainValueHistory<ValueHistoryEntry, decimal?>("TR_ValueHistorySample",
-                row => row.Price, row => row.SampleID, row => row.PriceDate, row => row.Price);
+            triggers.TriggerSequence(
+                name: "TR_ValueHistorySample",
+                whenChanged: row => row.Price,
+                steps: sequence =>
+                {
+                    sequence.MaintainValueHistory<ValueHistoryEntry>(row => row.SampleID, row => row.PriceDate, row => row.Price)
+                        .MaintainMinimum(row => row.LowestPrice, 30)
+                        .MaintainMinimum(row => row.TodayPrice, 1);
+                });
         }
     }
 
@@ -52,7 +65,7 @@ namespace Blueprint.Tests.Entities.Triggers
     /// <summary>Verifies daily value history through entity writes and multi-row SQL updates.</summary>
     internal sealed class ValueHistoryTriggerTest : BlueprintTest
     {
-        /// <summary>Checks insertion, unchanged values, null transitions, UTC dates and transaction rollback.</summary>
+        /// <summary>Checks daily history, the rolling minimum, rollback and trigger repair.</summary>
         public override void RunTest()
         {
             string name = "BlueprintValueHistory_" + Guid.NewGuid().ToString("N");
@@ -63,46 +76,73 @@ namespace Blueprint.Tests.Entities.Triggers
             SqlTestHelper.Execute(master, $"CREATE DATABASE [{name}]");
             try
             {
+                long firstID;
                 using (SqlDatabase database = new SqlDatabase(name, connection, languages))
                 {
                     database.RegisterEntities(typeof(ValueHistorySample), typeof(ValueHistoryEntry));
+                    Assert(SqlTestHelper.Scalar(connection, "SELECT COUNT(*) FROM sys.triggers WHERE parent_id = OBJECT_ID(N'dbo.value_history_samples');") == 1,
+                        "All sequence steps must be emitted into a single trigger.");
                     ValueHistorySample first = ValueHistorySample.Create();
-                    first.Price = 10.00m;
+                    first.Price = 100.00m;
                     ValueHistorySample second = ValueHistorySample.Create();
                     ValueHistorySample.Insert(first);
                     ValueHistorySample.Insert(second);
+                    firstID = first.ID;
                     Assert(!ValueHistoryEntry.Where(row => row.ID > 0).Any(), "Inserts must start with an empty history.");
+                    Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().LowestPrice == null, "The minimum must start empty even when the source has a price.");
+                    Assert(ValueHistorySample.Where(row => row.ID == second.ID).Single().LowestPrice == null, "The minimum must stay null when there is no price.");
 
                     SqlTestHelper.Execute(connection, "UPDATE dbo.value_history_samples SET sample_price = sample_price;");
                     SqlTestHelper.Execute(connection, "UPDATE dbo.value_history_samples SET Stock = 1;");
                     Assert(!ValueHistoryEntry.Where(row => row.ID > 0).Any(), "Unchanged values and stock updates must leave the history empty.");
+                    Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().LowestPrice == null, "An unchanged value must leave the minimum empty.");
 
                     DateOnly today = DateOnly.FromDateTime(DateTime.UtcNow);
-                    first.Price = 12.50m;
+                    DateOnly yesterday = today.AddDays(-1);
+                    first.Price = 120.00m;
                     ValueHistorySample.Update(first);
-                    ValueHistoryEntry entry = ValueHistoryEntry.Where(row => row.SampleID == first.ID).Single();
-                    Assert(entry.Price == 12.50m && entry.PriceDate == today, "The first price change must store today's UTC value.");
+                    ValueHistoryEntry[] firstHistory = ValueHistoryEntry.Where(row => row.SampleID == first.ID).ToArray();
+                    Assert(firstHistory.Length == 2, "The first price change must create two daily rows.");
+                    ValueHistoryEntry entry = firstHistory.Single(row => row.PriceDate == today);
+                    ValueHistoryEntry previousEntry = firstHistory.Single(row => row.PriceDate == yesterday);
+                    Assert(entry.Price == 120.00m, "Today's row must store the new price.");
+                    Assert(previousEntry.Price == 100.00m, "A missing yesterday row must store the price before the update.");
+                    Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().LowestPrice == 100.00m, "The first price increase must keep the previous price as the minimum.");
+                    Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().TodayPrice == 120.00m, "A second minimum step must use its own window.");
 
                     SqlTestHelper.Execute(connection, $"""
                         INSERT dbo.value_history_entries (sample_id, price_date, daily_price)
-                        VALUES ({first.ID}, DATEADD(day, -1, CONVERT(date, SYSUTCDATETIME())), 8.00);
+                        VALUES ({first.ID}, DATEADD(day, -29, CONVERT(date, SYSUTCDATETIME())), 90.00),
+                            ({first.ID}, DATEADD(day, -30, CONVERT(date, SYSUTCDATETIME())), 1.00);
                         UPDATE dbo.value_history_samples
                         SET sample_price = CASE WHEN ID = {first.ID} THEN NULL ELSE 7.50 END;
                         """);
                     ValueHistoryEntry[] history = ValueHistoryEntry.Where(row => row.ID > 0).ToArray();
-                    Assert(history.Length == 3, "A multi-row change must update today's row and insert the second source's first row.");
+                    Assert(history.Length == 6, "A multi-row change must update today's row and insert both dates for the second source.");
                     Assert(history.Single(row => row.ID == entry.ID).Price == null, "A change to null must update today's row in place.");
-                    Assert(history.Single(row => row.SampleID == second.ID).Price == 7.50m, "A change from null must create a history row.");
-                    Assert(history.Single(row => row.PriceDate < today).Price == 8.00m, "Older dates must retain their values.");
+                    Assert(history.Single(row => row.ID == previousEntry.ID).Price == 100.00m, "An existing yesterday row must retain its value on another update.");
+                    Assert(history.Single(row => row.SampleID == second.ID && row.PriceDate == today).Price == 7.50m, "A change from null must store today's new value.");
+                    Assert(history.Single(row => row.SampleID == second.ID && row.PriceDate == yesterday).Price == null, "A missing yesterday row must preserve a previous null value.");
+                    Assert(history.Single(row => row.PriceDate == today.AddDays(-29)).Price == 90.00m, "Older dates must retain their values.");
+                    Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().LowestPrice == 90.00m, "The minimum must include day 29, exclude day 30 and skip nulls.");
+                    Assert(ValueHistorySample.Where(row => row.ID == second.ID).Single().LowestPrice == 7.50m, "The minimum must include the current value.");
 
+                    ValueHistorySample third = ValueHistorySample.Create();
+                    ValueHistorySample.Insert(third);
                     SqlTestHelper.Execute(connection, "BEGIN TRANSACTION; UPDATE dbo.value_history_samples SET sample_price = 9.00; ROLLBACK TRANSACTION;");
-                    Assert(ValueHistoryEntry.Where(row => row.ID == entry.ID).Single().Price == null, "Rolling back the source update must roll back history.");
+                    Assert(ValueHistoryEntry.Where(row => row.ID == entry.ID).Single().Price == null, "Rolling back the source update must undo changes to existing history.");
+                    Assert(!ValueHistoryEntry.Where(row => row.SampleID == third.ID).Any(), "Rolling back the first update must undo both history inserts.");
+                    Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().LowestPrice == 90.00m, "Rolling back the source update must undo the change to the minimum.");
                 }
 
+                SqlTestHelper.Execute(connection, "DISABLE TRIGGER dbo.TR_ValueHistorySample ON dbo.value_history_samples; UPDATE dbo.value_history_samples SET lowest_price = NULL;");
                 using (SqlDatabase database = new SqlDatabase(name, connection, languages))
                 {
                     database.RegisterEntities(typeof(ValueHistorySample), typeof(ValueHistoryEntry));
-                    Assert(ValueHistoryEntry.Where(row => row.ID > 0).Count() == 3, "Registering an existing rule must preserve history.");
+                    Assert(ValueHistoryEntry.Where(row => row.ID > 0).Count() == 6, "Registering an existing rule must preserve history.");
+                    Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().LowestPrice == null, "Repairing the trigger must leave the minimum unchanged.");
+                    SqlTestHelper.Execute(connection, $"UPDATE dbo.value_history_samples SET sample_price = 80.00 WHERE ID = {firstID};");
+                    Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().LowestPrice == 80.00m, "A repaired trigger must resume updating the minimum on actual changes.");
                 }
                 Console.WriteLine($"Value history trigger tests passed: {getAssertionCount()} assertions.");
             }
