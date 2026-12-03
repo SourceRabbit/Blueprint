@@ -26,7 +26,7 @@ namespace Blueprint.Database.Sql.Triggers
             {
                 SqlSchemaInitializer.ExecuteCommand(context, """
                     IF EXISTS (SELECT 1 FROM sys.configurations WHERE name = 'nested triggers' AND CONVERT(int, value_in_use) = 0)
-                        THROW 51000, 'Chained MaintainValue formulas require the SQL Server nested triggers option.', 1;
+                        THROW 51000, 'Chained Blueprint entity triggers require the SQL Server nested triggers option.', 1;
                     """);
             }
             ISqlGenerationHelper sql = context.GetService<ISqlGenerationHelper>();
@@ -39,6 +39,7 @@ namespace Blueprint.Database.Sql.Triggers
                 .Concat(context.EntityTypes.Triggers.Values.SelectMany(rule => SqlValueTriggers.Build(context, sql, rule)))
                 .Concat(context.EntityTypes.Triggers.ValueHistories.Select(rule => SqlValueHistoryTriggers.Build(context, sql, rule)))
                 .Concat(context.EntityTypes.Triggers.Sequences.Select(rule => SqlValueHistoryTriggers.Build(context, sql, rule)))
+                .Concat(context.EntityTypes.Triggers.RowTriggers.Select(rule => SqlRowTriggers.Build(context, sql, rule)))
                 .Concat(distinct.SelectMany(plan => plan.Triggers));
             foreach (Definition definition in definitions)
             {
@@ -99,7 +100,7 @@ namespace Blueprint.Database.Sql.Triggers
                 JOIN sys.schemas AS s ON s.schema_id = t.schema_id
                 JOIN sys.sql_modules AS m ON m.object_id = tr.object_id
                 JOIN sys.extended_properties AS p ON p.class = 1 AND p.major_id = tr.object_id AND p.minor_id = 0
-                WHERE p.name IN (@owner, @valueOwner, @distinctOwner, @hierarchyOwner, @firstValueOwner, @valueHistoryOwner, @sequenceOwner)
+                WHERE p.name IN (@owner, @valueOwner, @distinctOwner, @hierarchyOwner, @firstValueOwner, @valueHistoryOwner, @sequenceOwner, @rowTriggerOwner)
                 """;
             using (DbCommand command = SqlSchemaInitializer.CreateCommand(context, query))
             {
@@ -131,6 +132,10 @@ namespace Blueprint.Database.Sql.Triggers
                 sequenceOwner.ParameterName = "@sequenceOwner";
                 sequenceOwner.Value = SqlValueHistoryTriggers.SEQUENCE_OWNER;
                 command.Parameters.Add(sequenceOwner);
+                DbParameter rowTriggerOwner = command.CreateParameter();
+                rowTriggerOwner.ParameterName = "@rowTriggerOwner";
+                rowTriggerOwner.Value = SqlRowTriggers.OWNER;
+                command.Parameters.Add(rowTriggerOwner);
                 using (DbDataReader reader = command.ExecuteReader())
                 {
                     while (reader.Read())

@@ -89,7 +89,14 @@ namespace Blueprint.Entities.Triggers
                     throw new InvalidOperationException($"Multiple rules maintain '{rule.Source.Name}.{minimum.Minimum.Target}'.");
                 }
             }
-            rules.RequiresNestedTriggers = rules.Values.Any(rule => rule.Inputs.Any(input =>
+            foreach ((Type source, string _, ParentMinimumStep step) in rules.GetParentMinimums())
+            {
+                if (source == step.Parent || !registered.Contains(step.Parent) || !maintained.Add((step.Parent, step.Target)))
+                {
+                    throw new InvalidOperationException($"A parent minimum requires a distinct registered parent and matching declarations for '{step.Parent.Name}.{step.Target}'.");
+                }
+            }
+            rules.RequiresNestedTriggers = rules.RowTriggers.Any(rule => rowTargets.Contains(rule.Source)) || rules.Values.Any(rule => rule.Inputs.Any(input =>
                 maintained.Contains((input.Navigation?.PropertyType ?? rule.Entity, input.Property.Name))));
             // Installation and initial population follow the same dependency order as runtime updates.
             List<ValueTrigger> pending = rules.Values.ToList();
@@ -114,6 +121,12 @@ namespace Blueprint.Entities.Triggers
             return ValueHistories.SelectMany(ExpandValueHistory).Concat(Sequences.SelectMany(sequence => sequence.Steps));
         }
 
+        /// <summary>Enumerates each parent minimum once across its row events.</summary>
+        internal IEnumerable<(Type Source, string Property, ParentMinimumStep Step)> GetParentMinimums()
+        {
+            return RowTriggers.SelectMany(rule => rule.Steps.Select(step => (rule.Source, rule.Property, step))).Distinct();
+        }
+
         /// <summary>Converts a standalone history declaration to its ordered operations.</summary>
         internal static IEnumerable<TriggerSequenceStep> ExpandValueHistory(ValueHistoryTrigger rule)
         {
@@ -132,5 +145,6 @@ namespace Blueprint.Entities.Triggers
         internal List<DistinctRowsRule> DistinctRows { get; } = new List<DistinctRowsRule>();
         internal List<ValueHistoryTrigger> ValueHistories { get; } = new List<ValueHistoryTrigger>();
         internal List<TriggerSequenceRule> Sequences { get; } = new List<TriggerSequenceRule>();
+        internal List<RowTriggerRule> RowTriggers { get; } = new List<RowTriggerRule>();
     }
 }

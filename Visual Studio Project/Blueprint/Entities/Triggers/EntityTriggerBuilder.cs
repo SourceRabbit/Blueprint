@@ -147,21 +147,53 @@ namespace Blueprint.Entities.Triggers
         /// <summary>Declares ordered SQL steps that run in one trigger when the watched value changes.</summary>
         /// <typeparam name="TValue">The type of the watched value.</typeparam>
         /// <param name="name">The trigger name, unique within the source's SQL schema.</param>
-        /// <param name="whenChanged">The stored source property to compare before and after the update.</param>
+        /// <param name="whenUpdate">The stored source property to compare before and after the update.</param>
         /// <param name="steps">The steps to register in execution order.</param>
         /// <exception cref="ArgumentException">The name or selector is invalid, or the sequence has no steps.</exception>
         /// <exception cref="ArgumentNullException">The selector or the step configuration is null.</exception>
-        public void TriggerSequence<TValue>(string name, Expression<Func<TEntity, TValue>> whenChanged, Action<TriggerSequenceBuilder<TEntity, TValue>> steps)
+        public void TriggerSequence<TValue>(string name, Expression<Func<TEntity, TValue>> whenUpdate, Action<TriggerSequenceBuilder<TEntity, TValue>> steps)
         {
             ValidateName(name);
             ArgumentNullException.ThrowIfNull(steps);
             List<TriggerSequenceStep> orderedSteps = new List<TriggerSequenceStep>();
-            steps(new TriggerSequenceBuilder<TEntity, TValue>(name, GetProperty(whenChanged), orderedSteps));
+            steps(new TriggerSequenceBuilder<TEntity, TValue>(name, GetProperty(whenUpdate), orderedSteps));
             if (orderedSteps.Count == 0)
             {
                 throw new ArgumentException("A trigger sequence must declare at least one step.", nameof(steps));
             }
             fTriggers.Sequences.Add(new TriggerSequenceRule(name, orderedSteps.ToArray()));
+        }
+
+        /// <summary>Declares the ordered steps for one insert, update, or delete trigger.</summary>
+        /// <typeparam name="TValue">The type of the selected source property.</typeparam>
+        /// <param name="steps">The steps to register in execution order.</param>
+        /// <param name="whenInsert">The source property for an insert trigger.</param>
+        /// <param name="whenUpdate">The watched source property for an update trigger.</param>
+        /// <param name="whenDelete">The source property for a delete trigger.</param>
+        /// <exception cref="ArgumentException">The declaration must specify one event, a mapped property, and at least one step.</exception>
+        /// <exception cref="ArgumentNullException">The step configuration is null.</exception>
+        public void Add<TValue>(Action<RowTriggerBuilder<TEntity, TValue>> steps, Expression<Func<TEntity, TValue>>? whenInsert = null,
+            Expression<Func<TEntity, TValue>>? whenUpdate = null, Expression<Func<TEntity, TValue>>? whenDelete = null)
+        {
+            ArgumentNullException.ThrowIfNull(steps);
+            (ERowTriggerEvent triggerEvent, Expression<Func<TEntity, TValue>> selector) = (whenInsert, whenUpdate, whenDelete) switch
+            {
+                ({ } insert, null, null) => (ERowTriggerEvent.Insert, insert),
+                (null, { } update, null) => (ERowTriggerEvent.Update, update),
+                (null, null, { } delete) => (ERowTriggerEvent.Delete, delete),
+                _ => throw new ArgumentException("Supply exactly one of whenInsert, whenUpdate, or whenDelete.")
+            };
+
+            string property = GetProperty(selector);
+            string name = $"TR_{typeof(TEntity).Name}_{property}_{triggerEvent}";
+            ValidateName(name);
+            List<ParentMinimumStep> minimums = new List<ParentMinimumStep>();
+            steps(new RowTriggerBuilder<TEntity, TValue>(minimums));
+            if (minimums.Count == 0)
+            {
+                throw new ArgumentException("An entity trigger must declare at least one step.", nameof(steps));
+            }
+            fTriggers.RowTriggers.Add(new RowTriggerRule(name, typeof(TEntity), property, triggerEvent, minimums.ToArray()));
         }
 
         /// <summary>Validates a SQL Server trigger identifier before registration.</summary>

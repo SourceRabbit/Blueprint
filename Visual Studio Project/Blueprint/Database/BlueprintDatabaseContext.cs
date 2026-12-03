@@ -227,6 +227,22 @@ namespace Blueprint.Database
                 }
             }
 
+            foreach (Type source in fEntityTypes.Triggers.RowTriggers.Select(rule => rule.Source).Distinct())
+            {
+                modelBuilder.Entity(fEntityTypes.Types[source]).ToTable(table => table.UseSqlOutputClause(false));
+            }
+
+            foreach ((Type _, string _, ParentMinimumStep step) in fEntityTypes.Triggers.GetParentMinimums())
+            {
+                EntityTypeBuilder parent = modelBuilder.Entity(fEntityTypes.Types[step.Parent]);
+                IMutableProperty? target = parent.Metadata.FindProperty(step.Target);
+                if (target == null || !target.IsNullable || target.ClrType != typeof(decimal?))
+                {
+                    throw new InvalidOperationException($"A parent minimum requires a mapped nullable decimal target '{step.Parent.Name}.{step.Target}'.");
+                }
+                parent.Property(step.Target).ValueGeneratedOnAddOrUpdate();
+            }
+
             foreach (HierarchyLevelTrigger rule in fEntityTypes.Triggers.HierarchyLevels)
             {
                 EntityTypeBuilder entity = modelBuilder.Entity(fEntityTypes.Types[rule.Entity]);

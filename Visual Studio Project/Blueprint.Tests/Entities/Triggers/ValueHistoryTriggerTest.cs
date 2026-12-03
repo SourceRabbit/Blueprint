@@ -28,6 +28,9 @@ namespace Blueprint.Tests.Entities.Triggers
         [Precision(18, 2), DatabaseGenerated(DatabaseGeneratedOption.Computed)]
         public abstract decimal? PreviousLowestPrice { get; }
 
+        [Precision(18, 2), DatabaseGenerated(DatabaseGeneratedOption.Computed)]
+        public abstract decimal? HistoryMinimum { get; }
+
         public abstract int Stock { get; set; }
 
         /// <summary>Records changes to the price by UTC date and maintains the 30-day minimum.</summary>
@@ -37,7 +40,7 @@ namespace Blueprint.Tests.Entities.Triggers
         {
             triggers.TriggerSequence(
                 name: "TR_ValueHistorySample",
-                whenChanged: row => row.Price,
+                whenUpdate: row => row.Price,
                 steps: sequence =>
                 {
                     sequence.MaintainValueHistory<ValueHistoryEntry>(row => row.SampleID, row => row.PriceDate, row => row.Price)
@@ -64,6 +67,23 @@ namespace Blueprint.Tests.Entities.Triggers
 
         [Column("daily_price"), Precision(18, 2)]
         public abstract decimal? Price { get; set; }
+
+        /// <summary>Maintains the previous minimum on each affected parent after a history write.</summary>
+        /// <param name="triggers">The history entity trigger builder.</param>
+        [EntityTriggers]
+        public static void ConfigureTriggers(EntityTriggerBuilder<ValueHistoryEntry> triggers)
+        {
+            triggers.Add(whenInsert: row => row.Price, steps: MaintainMinimum);
+            triggers.Add(whenUpdate: row => row.Price, steps: MaintainMinimum);
+            triggers.Add(whenDelete: row => row.Price, steps: MaintainMinimum);
+        }
+
+        /// <summary>Declares the same calculation for each history event.</summary>
+        /// <param name="steps">The builder for the event's steps.</param>
+        private static void MaintainMinimum(RowTriggerBuilder<ValueHistoryEntry, decimal?> steps)
+        {
+            steps.MaintainParentMinimum<ValueHistorySample>(row => row.SampleID, row => row.PriceDate, row => row.HistoryMinimum, 30, includeToday: false);
+        }
     }
 
     /// <summary>Verifies daily value history through entity writes and multi-row SQL updates.</summary>
@@ -149,6 +169,8 @@ namespace Blueprint.Tests.Entities.Triggers
                     SqlTestHelper.Execute(connection, $"UPDATE dbo.value_history_samples SET sample_price = 80.00 WHERE ID = {firstID};");
                     Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().LowestPrice == 80.00m, "A repaired trigger must resume updating the minimum on actual changes.");
                     Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().PreviousLowestPrice == 90.00m, "Excluding today must skip the new lower price and keep the minimum of the preceding 29 dates.");
+                    Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().HistoryMinimum == 90.00m, "A history write from the source trigger must update the parent minimum.");
+                    CheckHistoryEvents(connection);
                 }
                 Console.WriteLine($"Value history trigger tests passed: {getAssertionCount()} assertions.");
             }
@@ -156,6 +178,41 @@ namespace Blueprint.Tests.Entities.Triggers
             {
                 SqlTestHelper.Execute(master, $"ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{name}]");
             }
+        }
+
+        /// <summary>Checks separate row events, old and new parent IDs, and the UTC date window.</summary>
+        /// <param name="connection">The connection string for the temporary database.</param>
+        private void CheckHistoryEvents(string connection)
+        {
+            Assert(SqlTestHelper.Scalar(connection, "SELECT COUNT(*) FROM sys.triggers WHERE parent_id = OBJECT_ID(N'dbo.value_history_entries');") == 3,
+                "Insert, update and delete must each have their own trigger.");
+            ValueHistorySample first = ValueHistorySample.Create();
+            ValueHistorySample second = ValueHistorySample.Create();
+            ValueHistorySample.Insert(first);
+            ValueHistorySample.Insert(second);
+            long firstID = first.ID;
+            long secondID = second.ID;
+            SqlTestHelper.Execute(connection, $"""
+                DECLARE @today date = CONVERT(date, SYSUTCDATETIME());
+                INSERT dbo.value_history_entries (sample_id, price_date, daily_price)
+                VALUES ({firstID}, @today, 1.00), ({firstID}, DATEADD(day, -30, @today), 2.00),
+                    ({firstID}, DATEADD(day, -29, @today), 100.00), ({firstID}, DATEADD(day, -1, @today), 80.00),
+                    ({secondID}, DATEADD(day, -2, @today), 120.00);
+                """);
+            Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().HistoryMinimum == 80.00m, "Insert must ignore today and day 30.");
+            Assert(ValueHistorySample.Where(row => row.ID == secondID).Single().HistoryMinimum == 120.00m, "Insert must maintain all parents in the batch.");
+
+            SqlTestHelper.Execute(connection, $"UPDATE dbo.value_history_entries SET daily_price = 70.00 WHERE sample_id = {firstID} AND daily_price = 80.00;");
+            Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().HistoryMinimum == 70.00m, "A price update must refresh the parent minimum.");
+            SqlTestHelper.Execute(connection, $"UPDATE dbo.value_history_entries SET sample_id = {secondID} WHERE sample_id = {firstID} AND daily_price = 70.00;");
+            Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().HistoryMinimum == 100.00m, "Moving a row must refresh its old parent and retain day 29.");
+            Assert(ValueHistorySample.Where(row => row.ID == secondID).Single().HistoryMinimum == 70.00m, "Moving a row must refresh its new parent.");
+
+            SqlTestHelper.Execute(connection, $"DELETE dbo.value_history_entries WHERE sample_id = {secondID} AND daily_price = 70.00;");
+            Assert(ValueHistorySample.Where(row => row.ID == secondID).Single().HistoryMinimum == 120.00m, "Deleting the minimum must reveal the next value.");
+            SqlTestHelper.Execute(connection, $"DELETE dbo.value_history_entries WHERE sample_id IN ({firstID}, {secondID}) AND daily_price >= 100.00;");
+            Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().HistoryMinimum == null, "Deleting the last eligible price must clear the minimum.");
+            Assert(ValueHistorySample.Where(row => row.ID == secondID).Single().HistoryMinimum == null, "A multi-row delete must clear each affected minimum.");
         }
     }
 }
