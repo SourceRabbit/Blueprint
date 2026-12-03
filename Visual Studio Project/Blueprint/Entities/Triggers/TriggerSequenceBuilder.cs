@@ -19,6 +19,17 @@ namespace Blueprint.Entities.Triggers
             fSteps = steps;
         }
 
+        /// <summary>Appends an assignment of a constant to a stored field of each changed source row.</summary>
+        /// <typeparam name="TField">The type of the target field.</typeparam>
+        /// <param name="target">A mapped scalar property distinct from the watched property.</param>
+        /// <param name="value">The constant to store, including null for a nullable target.</param>
+        /// <exception cref="ArgumentException">The selector is not a direct property access.</exception>
+        /// <exception cref="ArgumentNullException">The selector is null.</exception>
+        public void UpdateField<TField>(Expression<Func<TEntity, TField>> target, TField value)
+        {
+            fSteps.Add(new UpdateFieldStep(EntityTriggerBuilder<TEntity>.GetProperty(target), value));
+        }
+
         /// <summary>Appends a step that records the watched value by UTC date.</summary>
         /// <typeparam name="THistory">The registered entity that stores the daily values.</typeparam>
         /// <param name="historyForeignKey">The required foreign key to the source entity's ID.</param>

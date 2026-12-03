@@ -155,13 +155,14 @@ namespace Blueprint.Entities.Triggers
         {
             ValidateName(name);
             ArgumentNullException.ThrowIfNull(steps);
+            string sourceValue = GetProperty(whenUpdate);
             List<TriggerSequenceStep> orderedSteps = new List<TriggerSequenceStep>();
-            steps(new TriggerSequenceBuilder<TEntity, TValue>(name, GetProperty(whenUpdate), orderedSteps));
+            steps(new TriggerSequenceBuilder<TEntity, TValue>(name, sourceValue, orderedSteps));
             if (orderedSteps.Count == 0)
             {
                 throw new ArgumentException("A trigger sequence must declare at least one step.", nameof(steps));
             }
-            fTriggers.Sequences.Add(new TriggerSequenceRule(name, orderedSteps.ToArray()));
+            fTriggers.Sequences.Add(new TriggerSequenceRule(name, typeof(TEntity), sourceValue, orderedSteps.ToArray()));
         }
 
         /// <summary>Declares the ordered steps for one insert, update, or delete trigger.</summary>

@@ -77,7 +77,7 @@ namespace Blueprint.Entities.Triggers
             {
                 throw new InvalidOperationException("Distinct-row sources and targets must be registered, and maintained tables cannot be changed sources.");
             }
-            foreach (TriggerSequenceStep step in rules.GetValueHistorySteps())
+            foreach (ValueHistorySequenceStep step in rules.GetValueHistorySteps())
             {
                 ValueHistoryTrigger rule = step.History;
                 if (step is WriteValueHistoryStep && (rule.Source == rule.History || !registered.Contains(rule.History) || !rowTargets.Add(rule.History)))
@@ -87,6 +87,16 @@ namespace Blueprint.Entities.Triggers
                 if (step is MaintainHistoryMinimumStep minimum && !maintained.Add((rule.Source, minimum.Minimum.Target)))
                 {
                     throw new InvalidOperationException($"Multiple rules maintain '{rule.Source.Name}.{minimum.Minimum.Target}'.");
+                }
+            }
+            foreach (TriggerSequenceRule sequence in rules.Sequences)
+            {
+                foreach (UpdateFieldStep step in sequence.Steps.OfType<UpdateFieldStep>())
+                {
+                    if (!maintained.Add((sequence.Source, step.Target)))
+                    {
+                        throw new InvalidOperationException($"Multiple rules maintain '{sequence.Source.Name}.{step.Target}'.");
+                    }
                 }
             }
             foreach ((Type source, string _, ParentMinimumStep step) in rules.GetParentMinimums())
@@ -116,9 +126,9 @@ namespace Blueprint.Entities.Triggers
         }
 
         /// <summary>Enumerates history writes and minimum updates for model validation and configuration.</summary>
-        internal IEnumerable<TriggerSequenceStep> GetValueHistorySteps()
+        internal IEnumerable<ValueHistorySequenceStep> GetValueHistorySteps()
         {
-            return ValueHistories.SelectMany(ExpandValueHistory).Concat(Sequences.SelectMany(sequence => sequence.Steps));
+            return ValueHistories.SelectMany(ExpandValueHistory).Concat(Sequences.SelectMany(sequence => sequence.Steps.OfType<ValueHistorySequenceStep>()));
         }
 
         /// <summary>Enumerates each parent minimum once across its row events.</summary>
@@ -128,7 +138,7 @@ namespace Blueprint.Entities.Triggers
         }
 
         /// <summary>Converts a standalone history declaration to its ordered operations.</summary>
-        internal static IEnumerable<TriggerSequenceStep> ExpandValueHistory(ValueHistoryTrigger rule)
+        internal static IEnumerable<ValueHistorySequenceStep> ExpandValueHistory(ValueHistoryTrigger rule)
         {
             yield return new WriteValueHistoryStep(rule);
             if (rule.Minimum != null)

@@ -8,6 +8,7 @@ using Blueprint.Entities.Triggers;
 using Blueprint.Fundamentals;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations.Schema;
 
 namespace Blueprint.Tests.Entities.Triggers
@@ -31,6 +32,9 @@ namespace Blueprint.Tests.Entities.Triggers
         [Precision(18, 2), DatabaseGenerated(DatabaseGeneratedOption.Computed)]
         public abstract decimal? HistoryMinimum { get; }
 
+        [Column("price_changed"), DefaultValue(false), DatabaseGenerated(DatabaseGeneratedOption.Computed)]
+        public abstract bool PriceChanged { get; }
+
         public abstract int Stock { get; set; }
 
         /// <summary>Records changes to the price by UTC date and maintains the 30-day minimum.</summary>
@@ -47,6 +51,7 @@ namespace Blueprint.Tests.Entities.Triggers
                         .MaintainMinimum(row => row.LowestPrice, 30)
                         .MaintainMinimum(row => row.TodayPrice, 1)
                         .MaintainMinimum(row => row.PreviousLowestPrice, 30, includeToday: false);
+                    sequence.UpdateField(target: row => row.PriceChanged, value: true);
                 });
         }
     }
@@ -106,6 +111,11 @@ namespace Blueprint.Tests.Entities.Triggers
                     database.RegisterEntities(typeof(ValueHistorySample), typeof(ValueHistoryEntry));
                     Assert(SqlTestHelper.Scalar(connection, "SELECT COUNT(*) FROM sys.triggers WHERE parent_id = OBJECT_ID(N'dbo.value_history_samples');") == 1,
                         "All sequence steps must be emitted into a single trigger.");
+                    Assert(SqlTestHelper.Scalar(connection, """
+                        DECLARE @definition nvarchar(max) = OBJECT_DEFINITION(OBJECT_ID(N'dbo.TR_ValueHistorySample'));
+                        DECLARE @history int = CHARINDEX(N'INSERT [dbo].[value_history_entries]', @definition);
+                        SELECT CASE WHEN @history > 0 AND CHARINDEX(N'UPDATE source SET [price_changed]', @definition) > @history THEN 1 ELSE 0 END;
+                        """) == 1, "The field assignment must follow the history write in the same trigger.");
                     ValueHistorySample first = ValueHistorySample.Create();
                     first.Price = 100.00m;
                     ValueHistorySample second = ValueHistorySample.Create();
@@ -120,6 +130,7 @@ namespace Blueprint.Tests.Entities.Triggers
                     SqlTestHelper.Execute(connection, "UPDATE dbo.value_history_samples SET Stock = 1;");
                     Assert(!ValueHistoryEntry.Where(row => row.ID > 0).Any(), "Unchanged values and stock updates must leave the history empty.");
                     Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().LowestPrice == null, "An unchanged value must leave the minimum empty.");
+                    Assert(!ValueHistorySample.Where(row => row.PriceChanged).Any(), "Inserts, unchanged prices, and stock updates must leave flags false.");
 
                     DateOnly today = DateOnly.FromDateTime(DateTime.UtcNow);
                     DateOnly yesterday = today.AddDays(-1);
@@ -133,6 +144,8 @@ namespace Blueprint.Tests.Entities.Triggers
                     Assert(previousEntry.Price == 100.00m, "A missing yesterday row must store the price before the update.");
                     Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().LowestPrice == 100.00m, "The first price increase must keep the previous price as the minimum.");
                     Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().TodayPrice == 120.00m, "A second minimum step must use its own window.");
+                    Assert(first.PriceChanged && !ValueHistorySample.Where(row => row.ID == second.ID).Single().PriceChanged,
+                        "Only the changed row must be marked, and entity writes must return the trigger-generated value.");
 
                     SqlTestHelper.Execute(connection, $"""
                         INSERT dbo.value_history_entries (sample_id, price_date, daily_price)
@@ -151,6 +164,7 @@ namespace Blueprint.Tests.Entities.Triggers
                     Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().LowestPrice == 90.00m, "The minimum must include day 29, exclude day 30 and skip nulls.");
                     Assert(ValueHistorySample.Where(row => row.ID == second.ID).Single().LowestPrice == 7.50m, "The minimum must include the current value.");
                     Assert(ValueHistorySample.Where(row => row.ID == second.ID).Single().PreviousLowestPrice == null, "A minimum that excludes today must stay null when earlier values are missing.");
+                    Assert(ValueHistorySample.Where(row => row.PriceChanged).Count() == 2, "Changes to and from null must mark both changed rows.");
 
                     ValueHistorySample third = ValueHistorySample.Create();
                     ValueHistorySample.Insert(third);
@@ -158,6 +172,7 @@ namespace Blueprint.Tests.Entities.Triggers
                     Assert(ValueHistoryEntry.Where(row => row.ID == entry.ID).Single().Price == null, "Rolling back the source update must undo changes to existing history.");
                     Assert(!ValueHistoryEntry.Where(row => row.SampleID == third.ID).Any(), "Rolling back the first update must undo both history inserts.");
                     Assert(ValueHistorySample.Where(row => row.ID == firstID).Single().LowestPrice == 90.00m, "Rolling back the source update must undo the change to the minimum.");
+                    Assert(!ValueHistorySample.Where(row => row.ID == third.ID).Single().PriceChanged, "Rolling back an update must also undo its flag assignment.");
                 }
 
                 SqlTestHelper.Execute(connection, "DISABLE TRIGGER dbo.TR_ValueHistorySample ON dbo.value_history_samples; UPDATE dbo.value_history_samples SET lowest_price = NULL;");

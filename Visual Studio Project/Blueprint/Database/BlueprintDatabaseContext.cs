@@ -211,20 +211,23 @@ namespace Blueprint.Database
                 modelBuilder.Entity(fEntityTypes.Types[source]).ToTable(table => table.UseSqlOutputClause(false));
             }
 
-            foreach (TriggerSequenceStep step in fEntityTypes.Triggers.GetValueHistorySteps())
+            IEnumerable<Type> historySources = fEntityTypes.Triggers.ValueHistories.Select(rule => rule.Source);
+            IEnumerable<Type> sequenceSources = fEntityTypes.Triggers.Sequences.Select(rule => rule.Source);
+            foreach (Type source in historySources.Concat(sequenceSources).Distinct())
             {
-                ValueHistoryTrigger rule = step.History;
+                modelBuilder.Entity(fEntityTypes.Types[source]).ToTable(table => table.UseSqlOutputClause(false));
+            }
+
+            foreach (MaintainHistoryMinimumStep minimum in fEntityTypes.Triggers.GetValueHistorySteps().OfType<MaintainHistoryMinimumStep>())
+            {
+                ValueHistoryTrigger rule = minimum.History;
                 EntityTypeBuilder source = modelBuilder.Entity(fEntityTypes.Types[rule.Source]);
-                source.ToTable(table => table.UseSqlOutputClause(false));
-                if (step is MaintainHistoryMinimumStep minimum)
+                IMutableProperty? target = source.Metadata.FindProperty(minimum.Minimum.Target);
+                if (target == null || !target.IsNullable || target.ClrType != typeof(decimal?))
                 {
-                    IMutableProperty? target = source.Metadata.FindProperty(minimum.Minimum.Target);
-                    if (target == null || !target.IsNullable || target.ClrType != typeof(decimal?))
-                    {
-                        throw new InvalidOperationException($"Trigger '{rule.Name}' requires a mapped nullable decimal minimum target.");
-                    }
-                    source.Property(minimum.Minimum.Target).ValueGeneratedOnAddOrUpdate();
+                    throw new InvalidOperationException($"Trigger '{rule.Name}' requires a mapped nullable decimal minimum target.");
                 }
+                source.Property(minimum.Minimum.Target).ValueGeneratedOnAddOrUpdate();
             }
 
             foreach (Type source in fEntityTypes.Triggers.RowTriggers.Select(rule => rule.Source).Distinct())
