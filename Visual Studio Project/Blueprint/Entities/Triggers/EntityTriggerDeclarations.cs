@@ -77,6 +77,13 @@ namespace Blueprint.Entities.Triggers
             {
                 throw new InvalidOperationException("Distinct-row sources and targets must be registered, and maintained tables cannot be changed sources.");
             }
+            foreach (ValueHistoryTrigger rule in rules.ValueHistories)
+            {
+                if (rule.Source == rule.History || !registered.Contains(rule.History) || !rowTargets.Add(rule.History))
+                {
+                    throw new InvalidOperationException($"Trigger '{rule.Name}' requires exclusive use of a registered history entity distinct from its source.");
+                }
+            }
             rules.RequiresNestedTriggers = rules.Values.Any(rule => rule.Inputs.Any(input =>
                 maintained.Contains((input.Navigation?.PropertyType ?? rule.Entity, input.Property.Name))));
             // Installation and initial population follow the same dependency order as runtime updates.
@@ -102,5 +109,6 @@ namespace Blueprint.Entities.Triggers
         internal List<ValueTrigger> Values { get; } = new List<ValueTrigger>();
         internal List<FirstValueTrigger> FirstValues { get; } = new List<FirstValueTrigger>();
         internal List<DistinctRowsRule> DistinctRows { get; } = new List<DistinctRowsRule>();
+        internal List<ValueHistoryTrigger> ValueHistories { get; } = new List<ValueHistoryTrigger>();
     }
 }

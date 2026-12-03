@@ -96,6 +96,25 @@ namespace Blueprint.Entities.Triggers
             fTriggers.Values.Add(new ValueTrigger(name, typeof(TEntity), GetProperty(target), value));
         }
 
+        /// <summary>Records the last actual change to a stored value for each source row and UTC date.</summary>
+        /// <typeparam name="THistory">The registered entity that stores the history rows.</typeparam>
+        /// <typeparam name="TValue">The mapped scalar type shared by the source and history values.</typeparam>
+        /// <param name="name">The trigger name, unique within the source's SQL schema.</param>
+        /// <param name="sourceValue">The stored property to watch for changes.</param>
+        /// <param name="historyForeignKey">The required foreign key to the source entity's ID.</param>
+        /// <param name="historyDate">The UTC date, uniquely indexed together with the foreign key.</param>
+        /// <param name="historyValue">The writable history property that receives the new value.</param>
+        /// <exception cref="ArgumentException">The name or a property selector is invalid.</exception>
+        /// <exception cref="ArgumentNullException">A property selector is null.</exception>
+        public void MaintainValueHistory<THistory, TValue>(string name, Expression<Func<TEntity, TValue>> sourceValue,
+            Expression<Func<THistory, long>> historyForeignKey, Expression<Func<THistory, DateOnly>> historyDate,
+            Expression<Func<THistory, TValue>> historyValue) where THistory : BlueprintEntity
+        {
+            ValidateName(name);
+            fTriggers.ValueHistories.Add(new ValueHistoryTrigger(name, typeof(TEntity), typeof(THistory), GetProperty(sourceValue),
+                GetProperty(historyForeignKey), GetProperty(historyDate), GetProperty(historyValue)));
+        }
+
         /// <summary>Validates a SQL Server trigger identifier before registration.</summary>
         internal static void ValidateName(string name)
         {

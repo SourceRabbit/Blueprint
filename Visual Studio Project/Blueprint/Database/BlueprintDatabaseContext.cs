@@ -211,6 +211,11 @@ namespace Blueprint.Database
                 modelBuilder.Entity(fEntityTypes.Types[source]).ToTable(table => table.UseSqlOutputClause(false));
             }
 
+            foreach (ValueHistoryTrigger rule in fEntityTypes.Triggers.ValueHistories)
+            {
+                modelBuilder.Entity(fEntityTypes.Types[rule.Source]).ToTable(table => table.UseSqlOutputClause(false));
+            }
+
             foreach (HierarchyLevelTrigger rule in fEntityTypes.Triggers.HierarchyLevels)
             {
                 EntityTypeBuilder entity = modelBuilder.Entity(fEntityTypes.Types[rule.Entity]);

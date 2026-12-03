@@ -8,6 +8,7 @@ Declare a trigger in C# when a stored value must stay in sync with other rows or
 - [MaintainCount](#maintaincount)
 - [MaintainHierarchyLevel](#maintainhierarchylevel)
 - [MaintainValue](#maintainvalue)
+- [MaintainValueHistory](#maintainvaluehistory)
 - [MaintainFirstValue](#maintainfirstvalue)
 - [MaintainDistinctRows](#maintaindistinctrows)
 - [Registration and existing rows](#registration-and-existing-rows)
@@ -162,6 +163,27 @@ public abstract class Product : BlueprintEntityDB
 With a net price of `100.00` and a rate of `24.00`, the stored price is `124.00`. Updating just the category’s `Rate` to `13.00` changes its `PriceMultiplier` to `1.1300` and the product’s `PriceWithVAT` to `113.00`. The same update reaches every product in that category. Changing a single product’s net price or assigning it a different VAT category recalculates that product’s price. SQL Server’s `nested triggers` option must be enabled for chained rules.
 
 The formula supports decimal literals, stored `decimal` or `decimal?` properties on the entity or a direct reference, and the operators `+`, `-`, `*` and `/`. SQL Server rounds the result to the destination column’s scale. A null net price produces a null result and a zero net price produces `0.00`. Give a required generated column a database default for the initial insert, as shown on `PriceMultiplier`. Formula dependencies must be acyclic.
+
+## MaintainValueHistory
+
+Declare `MaintainValueHistory` on the source entity to record the last changed value for each UTC date.
+
+```csharp
+[EntityTriggers]
+public static void ConfigureTriggers(EntityTriggerBuilder<Product> triggers)
+{
+    triggers.MaintainValueHistory<ProductPriceHistory, decimal?>(
+        name: "TR_Products_DailyNetPriceHistory",
+        sourceValue: product => product.NetPrice,
+        historyForeignKey: history => history.ProductID,
+        historyDate: history => history.PriceDate,
+        historyValue: history => history.NetPrice);
+}
+```
+
+Register both entities. The history entity needs a required foreign key to the source ID, a mapped `DateOnly` column, and a unique index covering those two columns. Use the same SQL type for both value columns, and make the history value nullable if the source value is nullable.
+
+History starts with the first update that changes the value, including a change to or from `null`. Further changes on the same UTC date replace that day's value. The trigger runs in the source update's transaction and preserves earlier dates. Installing or repairing the trigger leaves existing history rows as they are.
 
 ## MaintainFirstValue
 

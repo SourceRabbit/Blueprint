@@ -65,6 +65,12 @@ namespace Blueprint.Tests
                 return 0;
             }
 
+            if (args.Contains("--entity-value-history"))
+            {
+                new Entities.Triggers.ValueHistoryTriggerTest().RunTest();
+                return 0;
+            }
+
             if (args.Contains("--entity-triggers"))
             {
                 Entities.Triggers.CountTriggerTest triggerTest = new Entities.Triggers.CountTriggerTest();

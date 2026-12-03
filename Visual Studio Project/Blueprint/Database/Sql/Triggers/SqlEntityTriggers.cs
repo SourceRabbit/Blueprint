@@ -15,7 +15,7 @@ namespace Blueprint.Database.Sql.Triggers
     {
         private const string COUNT_OWNER = "Blueprint.MaintainCount";
         internal const string VALUE_OWNER = "Blueprint.MaintainValue";
-        internal sealed record Definition(string Schema, string Table, string Name, string Create, string Backfill, string Owner, string? DeclaringTable, bool ReplaceExisting = false);
+        internal sealed record Definition(string Schema, string Table, string Name, string Create, string? Backfill, string Owner, string? DeclaringTable, bool ReplaceExisting = false);
         private sealed record Installed(string DeclaringTable, string? Create);
 
         /// <summary>Reconciles trigger definitions only for source tables present in this model.</summary>
@@ -37,6 +37,7 @@ namespace Blueprint.Database.Sql.Triggers
                 .Concat(context.EntityTypes.Triggers.HierarchyLevels.Select(rule => SqlHierarchyLevelTriggers.Build(context, sql, rule)))
                 .Concat(context.EntityTypes.Triggers.FirstValues.Select(rule => SqlFirstValueTriggers.Build(context, sql, rule)))
                 .Concat(context.EntityTypes.Triggers.Values.SelectMany(rule => SqlValueTriggers.Build(context, sql, rule)))
+                .Concat(context.EntityTypes.Triggers.ValueHistories.Select(rule => SqlValueHistoryTriggers.Build(context, sql, rule)))
                 .Concat(distinct.SelectMany(plan => plan.Triggers));
             foreach (Definition definition in definitions)
             {
@@ -72,7 +73,10 @@ namespace Blueprint.Database.Sql.Triggers
                 SqlSchemaInitializer.ExecuteCommand(context, definition.Create);
                 object owner = (object?)definition.DeclaringTable ?? 1;
                 context.Database.ExecuteSqlInterpolated($"EXEC sys.sp_addextendedproperty @name={definition.Owner}, @value={owner}, @level0type=N'SCHEMA', @level0name={definition.Schema}, @level1type=N'TABLE', @level1name={definition.Table}, @level2type=N'TRIGGER', @level2name={definition.Name}");
-                backfills.Add(definition.Backfill);
+                if (definition.Backfill != null)
+                {
+                    backfills.Add(definition.Backfill);
+                }
             }
             foreach (string backfill in backfills.Concat(procedureBackfills).Distinct(StringComparer.Ordinal))
             {
@@ -94,7 +98,7 @@ namespace Blueprint.Database.Sql.Triggers
                 JOIN sys.schemas AS s ON s.schema_id = t.schema_id
                 JOIN sys.sql_modules AS m ON m.object_id = tr.object_id
                 JOIN sys.extended_properties AS p ON p.class = 1 AND p.major_id = tr.object_id AND p.minor_id = 0
-                WHERE p.name IN (@owner, @valueOwner, @distinctOwner, @hierarchyOwner, @firstValueOwner)
+                WHERE p.name IN (@owner, @valueOwner, @distinctOwner, @hierarchyOwner, @firstValueOwner, @valueHistoryOwner)
                 """;
             using (DbCommand command = SqlSchemaInitializer.CreateCommand(context, query))
             {
@@ -118,6 +122,10 @@ namespace Blueprint.Database.Sql.Triggers
                 firstValueOwner.ParameterName = "@firstValueOwner";
                 firstValueOwner.Value = SqlFirstValueTriggers.OWNER;
                 command.Parameters.Add(firstValueOwner);
+                DbParameter valueHistoryOwner = command.CreateParameter();
+                valueHistoryOwner.ParameterName = "@valueHistoryOwner";
+                valueHistoryOwner.Value = SqlValueHistoryTriggers.OWNER;
+                command.Parameters.Add(valueHistoryOwner);
                 using (DbDataReader reader = command.ExecuteReader())
                 {
                     while (reader.Read())
