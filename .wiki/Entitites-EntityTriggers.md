@@ -5,52 +5,54 @@ Declare a trigger in C# when a stored value must stay in sync with other rows or
 ## Contents
 
 - [Declare a trigger](#declare-a-trigger)
-- [MaintainCount](#maintaincount)
-- [MaintainHierarchyLevel](#maintainhierarchylevel)
-- [MaintainValue](#maintainvalue)
-- [MaintainValueHistory](#maintainvaluehistory)
-- [TriggerSequence](#triggersequence)
-- [Add](#add)
-- [MaintainFirstValue](#maintainfirstvalue)
-- [MaintainDistinctRows](#maintaindistinctrows)
+- [Prepared count trigger](#prepared-count-trigger)
+- [Prepared hierarchy-level trigger](#prepared-hierarchy-level-trigger)
+- [Prepared value trigger](#prepared-value-trigger)
+- [Prepared value-history trigger](#prepared-value-history-trigger)
+- [Prepared parent minimum trigger](#prepared-parent-minimum-trigger)
+- [Prepared first-value trigger](#prepared-first-value-trigger)
 - [Registration and existing rows](#registration-and-existing-rows)
 - [Related topics](#related-topics)
 
 ## Declare a trigger
 
-Place a public static method marked `[EntityTriggers]` on the entity that declares the rule. The method returns `void` and takes one `EntityTriggerBuilder<TEntity>` parameter, where `TEntity` is the declaring entity. Blueprint calls the method during registration. Use a trigger name that is unique within its SQL schema. Each stored property can be maintained by one rule.
+Override `getDatabaseTriggers()` on the source entity and return a `List<BlueprintEntityTrigger>`. SQL Server registration discovers the lists on registered entities and their mapped relationships, then installs each list in order after creating the schema. Use a trigger name that is unique within its SQL schema. For EF writes to a table with triggers, set `UseSqlOutputClause = false` on its `[Entity]` attribute.
 
-The examples below are independent models. Both place the trigger declarations in a `Triggers` region after the `Properties` region and use these imports.
+The examples below are independent models and use these common imports.
 
 ```csharp
 using Blueprint.Entities;
 using Blueprint.Entities.Annotations;
 using Blueprint.Entities.Triggers;
 using Microsoft.EntityFrameworkCore;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations.Schema;
 ```
 
-## MaintainCount
+## Prepared count trigger
 
-Use `MaintainCount<TTarget>` on the entity whose rows you want to count. Here each product with a `BrandID` contributes one to that brand’s `ProductsCount`. A product with a null `BrandID` contributes zero. Moving a product to another brand decrements the old brand and increments the new one. Deleting the product removes its contribution.
+Use `PreparedTrigger_MaintainCount<TSource, TTarget>` on the entity whose rows you want to count. Here each product with a `BrandID` contributes one to that brand’s `ProductsCount`. A product with a null `BrandID` contributes zero. Moving a product to another brand decrements the old brand and increments the new one. Deleting the product removes its contribution.
 
 ```csharp
+using Blueprint.Entities.Triggers.PreparedTriggers;
+
 [Entity("Brands")]
 public abstract class Brand : BlueprintEntityDB
 {
-    #region Properties
-
     [DefaultValue(0), DatabaseGenerated(DatabaseGeneratedOption.Computed)]
     public abstract int ProductsCount { get; }
-
-    #endregion
 }
 
-[Entity("Products")]
+[Entity("Products", UseSqlOutputClause = false)]
 public abstract class Product : BlueprintEntityDB
 {
-    #region Properties
+    /// <summary>Defines the trigger that maintains each brand's product count.</summary>
+    /// <returns>The prepared count trigger.</returns>
+    public override List<BlueprintEntityTrigger> getDatabaseTriggers()
+    {
+        return [new PreparedTrigger_MaintainCount<Product, Brand>("TR_Products_BrandProductsCount", nameof(BrandID), nameof(Brand.ProductsCount))];
+    }
 
     public abstract long? BrandID { get; set; }
 
@@ -58,49 +60,62 @@ public abstract class Product : BlueprintEntityDB
     public abstract Brand? Brand { get; set; }
 
     public abstract bool IsActive { get; set; }
-
-    #endregion
-
-    #region Triggers
-
-    /// <summary>Keeps each brand’s product count in sync with its assigned products.</summary>
-    /// <param name="triggers">The trigger declarations for Product.</param>
-    [EntityTriggers]
-    public static void ConfigureTriggers(EntityTriggerBuilder<Product> triggers)
-    {
-        triggers.MaintainCount<Brand>(
-            name: "TR_Products_BrandProductsCount",
-            foreignKey: product => product.BrandID,
-            counter: brand => brand.ProductsCount);
-    }
-
-    #endregion
 }
 ```
 
-The foreign key must be a mapped `long` or `long?` referencing the target ID. The counter is a stored `int`. The attributes on `ProductsCount` keep the zero default and database-generated mapping even when the application registers `Brand` on its own.
+The foreign key must be a mapped `long` or `long?` referencing the target ID. Declare the stored `int` counter with the attributes shown to configure its zero default and database-generated value.
 
-Omitting `include` counts every assigned product, including inactive products. To count only active products, add `include: product => product.IsActive` to the call. The predicate supports comparisons of mapped, non-nullable Boolean, enum and integer properties with literals, combined with `&&`, `||` and `!`.
-
-## MaintainHierarchyLevel
-
-Use `MaintainHierarchyLevel` for a tree with a nullable `long` foreign key to the same entity and a stored `int` level. Expose the level as a getter with `[DefaultValue(0), DatabaseGenerated(DatabaseGeneratedOption.Computed)]`. Declare the rule in the entity's `[EntityTriggers]` method:
+Register the source contract on an initialized SQL Server database. The mapped reference brings in `Brand`.
 
 ```csharp
-triggers.MaintainHierarchyLevel("TR_Categories_Level", category => category.ParentID, category => category.Level);
+database.RegisterEntities(typeof(Product));
 ```
 
-A root has level zero. Inserting or changing a parent updates the depth of the affected subtree in the same transaction. Multi-row operations use the final parent relationships, including moves that affect overlapping subtrees. Cycles are rejected. Registration initializes levels when installing or repairing the trigger. Ordinary changes to other columns do not traverse the tree.
+The first installation creates the trigger and counts existing rows in one transaction. Repeating the call with the same trigger name on the same table leaves the existing trigger and counts in place. To take over the same count from an earlier application version, use the existing SQL trigger name. Apply a schema migration when changing the installed definition or renaming the trigger.
 
-## MaintainValue
+By default, the trigger counts every assigned product. The optional `include` predicate can restrict the count to active products. It supports comparisons of mapped, non-nullable Boolean, enum and integer properties with literals, combined with `&&`, `||` and `!`.
 
-Use `MaintainValue` on the entity that stores the result. The two rules below form a chain. The VAT category derives its multiplier from the rate. The product uses its own net price and the multiplier of its assigned category.
+Bulk writes must fire triggers to update the count.
+
+## Prepared hierarchy-level trigger
+
+Use `PreparedTrigger_MaintainHierarchyLevel<TEntity>` for a tree with a nullable `long` foreign key to the same entity and a stored `int` level. Expose the level as a getter with `[DefaultValue(0), DatabaseGenerated(DatabaseGeneratedOption.Computed)]`. Import `Blueprint.Entities.Triggers.PreparedTriggers` and place this method inside `Category`.
 
 ```csharp
-[Entity("ProductVatCategories")]
+/// <summary>Defines the trigger that maintains the category hierarchy levels.</summary>
+/// <returns>The prepared hierarchy-level trigger.</returns>
+public override List<BlueprintEntityTrigger> getDatabaseTriggers()
+{
+    return [new PreparedTrigger_MaintainHierarchyLevel<Category>("TR_Categories_Level", nameof(ParentID), nameof(Level))];
+}
+```
+
+Register `Category` to install its trigger. The first installation calculates levels for existing rows in the same transaction that creates the trigger. An existing cycle causes installation to roll back.
+
+A root has level zero. Inserting a node or changing its parent updates the depth of the affected subtree in the same transaction. Multi-row operations use the final parent relationships, including moves that affect overlapping subtrees. A cyclic change fails and rolls back. Ordinary edits to unrelated columns leave the levels in place.
+
+## Prepared value trigger
+
+Use `PreparedTrigger_MaintainValue<TEntity>` on the entity that stores the result. Pass the destination property name and the calculation as a C# expression. The two rules below form a chain. The VAT category derives its multiplier from the rate. The product multiplies its net price by the multiplier of its assigned category.
+
+```csharp
+using Blueprint.Entities.Triggers.PreparedTriggers;
+using System;
+using System.Linq.Expressions;
+
+[Entity("ProductVatCategories", UseSqlOutputClause = false)]
 public abstract class ProductVatCategory : BlueprintEntityDB
 {
-    #region Properties
+    /// <summary>Defines the trigger that converts the VAT percentage into a price multiplier.</summary>
+    /// <returns>The prepared multiplier trigger.</returns>
+    public override List<BlueprintEntityTrigger> getDatabaseTriggers()
+    {
+        ParameterExpression category = Expression.Parameter(typeof(ProductVatCategory), "category");
+        BinaryExpression fraction = Expression.Divide(Expression.Property(category, nameof(Rate)), Expression.Constant(100m));
+        UnaryExpression formula = Expression.Convert(Expression.Add(Expression.Constant(1m), fraction), typeof(decimal?));
+        return [new PreparedTrigger_MaintainValue<ProductVatCategory>("TR_ProductVatCategories_PriceMultiplier", nameof(PriceMultiplier),
+            Expression.Lambda<Func<ProductVatCategory, decimal?>>(formula, category))];
+    }
 
     [Precision(5, 2)]
     public abstract decimal Rate { get; set; }
@@ -108,29 +123,21 @@ public abstract class ProductVatCategory : BlueprintEntityDB
     [Precision(5, 4), DefaultValue(typeof(decimal), "1")]
     [DatabaseGenerated(DatabaseGeneratedOption.Computed)]
     public abstract decimal PriceMultiplier { get; }
-
-    #endregion
-
-    #region Triggers
-
-    /// <summary>Converts the VAT percentage into a price multiplier.</summary>
-    /// <param name="triggers">The trigger declarations for ProductVatCategory.</param>
-    [EntityTriggers]
-    public static void ConfigureTriggers(EntityTriggerBuilder<ProductVatCategory> triggers)
-    {
-        triggers.MaintainValue(
-            name: "TR_ProductVatCategories_PriceMultiplier",
-            target: category => category.PriceMultiplier,
-            value: category => 1m + category.Rate / 100m);
-    }
-
-    #endregion
 }
 
-[Entity("Products")]
+[Entity("Products", UseSqlOutputClause = false)]
 public abstract class Product : BlueprintEntityDB
 {
-    #region Properties
+    /// <summary>Defines the trigger that calculates the price including VAT.</summary>
+    /// <returns>The prepared price trigger.</returns>
+    public override List<BlueprintEntityTrigger> getDatabaseTriggers()
+    {
+        ParameterExpression product = Expression.Parameter(typeof(Product), "product");
+        MemberExpression multiplier = Expression.Property(Expression.Property(product, nameof(VatCategory)), nameof(ProductVatCategory.PriceMultiplier));
+        BinaryExpression formula = Expression.Multiply(Expression.Property(product, nameof(NetPrice)), Expression.Convert(multiplier, typeof(decimal?)));
+        return [new PreparedTrigger_MaintainValue<Product>("TR_Products_PriceWithVAT", nameof(PriceWithVAT),
+            Expression.Lambda<Func<Product, decimal?>>(formula, product))];
+    }
 
     [Precision(18, 2)]
     public abstract decimal? NetPrice { get; set; }
@@ -142,162 +149,74 @@ public abstract class Product : BlueprintEntityDB
 
     [Precision(18, 2), DatabaseGenerated(DatabaseGeneratedOption.Computed)]
     public abstract decimal? PriceWithVAT { get; }
-
-    #endregion
-
-    #region Triggers
-
-    /// <summary>Keeps the stored price in sync with the net price and VAT category.</summary>
-    /// <param name="triggers">The trigger declarations for Product.</param>
-    [EntityTriggers]
-    public static void ConfigureTriggers(EntityTriggerBuilder<Product> triggers)
-    {
-        triggers.MaintainValue(
-            name: "TR_Products_PriceWithVAT",
-            target: product => product.PriceWithVAT,
-            value: product => product.NetPrice * product.VatCategory.PriceMultiplier);
-    }
-
-    #endregion
 }
 ```
+
+Register the entities with the multiplier source first.
+
+```csharp
+database.RegisterEntities(typeof(ProductVatCategory), typeof(Product));
+```
+
+Each call installs the missing primary and dependency triggers for its formula and backfills existing rows in one transaction. The product rule installs its primary trigger on `Products` and a dependency trigger on `ProductVatCategories`. `SqlStatement` exposes the primary definition. Entity API writes to these tables require mappings that disable SQL Server's direct `OUTPUT` clause.
 
 With a net price of `100.00` and a rate of `24.00`, the stored price is `124.00`. Updating just the category’s `Rate` to `13.00` changes its `PriceMultiplier` to `1.1300` and the product’s `PriceWithVAT` to `113.00`. The same update reaches every product in that category. Changing a single product’s net price or assigning it a different VAT category recalculates that product’s price. SQL Server’s `nested triggers` option must be enabled for chained rules.
 
-The formula supports decimal literals, stored `decimal` or `decimal?` properties on the entity or a direct reference, and the operators `+`, `-`, `*` and `/`. SQL Server rounds the result to the destination column’s scale. A null net price produces a null result and a zero net price produces `0.00`. Give a required generated column a database default for the initial insert, as shown on `PriceMultiplier`. Formula dependencies must be acyclic.
+The formula supports decimal literals, stored `decimal` or `decimal?` properties on the entity or a direct reference, and the operators `+`, `-`, `*` and `/`. SQL Server rounds the result to the destination column’s scale. A null net price produces a null result and a zero net price produces `0.00`. Give a required generated column a database default for the initial insert, as shown on `PriceMultiplier`. Keep dependencies between separately installed rules acyclic.
 
-## MaintainValueHistory
+## Prepared value-history trigger
 
-Declare `MaintainValueHistory` on the source entity to record the last changed value for each UTC date.
+Use `PreparedTrigger_MaintainValueHistory<TSource, THistory>` to record each day's last changed value in UTC. Import `Blueprint.Entities.Triggers.PreparedTriggers` and place this method inside `Product`.
 
 ```csharp
-[EntityTriggers]
-public static void ConfigureTriggers(EntityTriggerBuilder<Product> triggers)
+/// <summary>Defines the daily history of changes to the product's net price.</summary>
+/// <returns>The prepared value-history trigger.</returns>
+public override List<BlueprintEntityTrigger> getDatabaseTriggers()
 {
-    triggers.MaintainValueHistory<ProductPriceHistory, decimal?>(
+    return [new PreparedTrigger_MaintainValueHistory<Product, ProductPriceHistory>(
         name: "TR_Products_DailyNetPriceHistory",
-        sourceValue: product => product.NetPrice,
-        historyForeignKey: history => history.ProductID,
-        historyDate: history => history.PriceDate,
-        historyValue: history => history.NetPrice);
+        sourceValue: nameof(NetPrice),
+        historyForeignKey: nameof(ProductPriceHistory.ProductID),
+        historyDate: nameof(ProductPriceHistory.PriceDate),
+        historyValue: nameof(ProductPriceHistory.NetPrice))];
 }
 ```
 
-Register both entities. The history entity needs a required foreign key to the source ID, a mapped `DateOnly` column, and a unique index covering those two columns. Use the same SQL type for both value columns, and make the history value nullable if the source value is nullable.
+Register both entities. Give the history entity a required foreign key to the source ID, a mapped `DateOnly` column, a unique index on those two columns, and a single writer rule. Use the same SQL type for both value columns, and make the history value nullable if the source value is nullable.
 
-History starts with the first update that changes the value, including a change to or from `null`. The trigger writes the new value for today in UTC and fills a missing yesterday row with the value just before the update. Further changes on the same UTC date replace today's value and preserve any existing yesterday row. These writes run in the source update's transaction. Installing or repairing the trigger preserves existing history rows.
+History starts with the first update that changes the value, including a change to or from `null`. The trigger writes the new value for today in UTC and fills a missing yesterday row with the value just before the update. Further changes on the same UTC date replace today's value and preserve any existing yesterday row. These writes run in the source update's transaction. Installation creates a missing trigger and preserves existing history rows.
 
-For decimal values, add `minimumTarget: product => product.Lowest30DaysNetPrice` and `minimumDays: 30` to store the minimum on the source entity. Use a nullable decimal property with the same SQL precision and scale as the source value. The window includes the current value for today and the recorded values from the preceding 29 UTC dates. The calculation ignores `null` values and stores `null` if there is no value in the window.
+For decimal values, add `minimumTarget: nameof(Lowest30DaysNetPrice)` and `minimumDays: 30` to store the minimum on the source entity. Declare the nullable decimal property with `[DatabaseGenerated(DatabaseGeneratedOption.Computed)]` and the same SQL precision and scale as the source value. The window includes the current value for today and the recorded values from the preceding 29 UTC dates. The calculation ignores `null` values and stores `null` if there is no value in the window.
 
 A new source row has empty history and a null minimum until its watched value changes. The passage of time alone does not run this trigger.
 
-## TriggerSequence
+## Prepared parent minimum trigger
 
-Use `TriggerSequence` with `whenUpdate` to declare ordered steps that share one watched property. Blueprint runs them in a single `AFTER UPDATE` trigger, within the transaction that changed the property.
+Use `PreparedTrigger_MaintainParentMinimum<TSource, TParent>` on a dated child entity to maintain a nullable decimal minimum on its parent. Specify the decimal value, the foreign key to the parent ID, the stored UTC `DateOnly` date, and the target with the same SQL precision and scale. Return the prepared trigger from the child's `getDatabaseTriggers()`. For a child table written through the Entity API, set `UseSqlOutputClause = false` on its `[Entity]` attribute.
 
-```csharp
-triggers.TriggerSequence(
-    name: "TR_Sequence_Products_NetPriceChanged",
-    whenUpdate: product => product.NetPrice,
-    steps: sequence =>
-    {
-        sequence.MaintainValueHistory<ProductPriceHistory>(
-            historyForeignKey: history => history.ProductID,
-            historyDate: history => history.PriceDate,
-            historyValue: history => history.NetPrice)
-            .MaintainMinimum(target: product => product.Lowest30DaysNetPrice, days: 30, includeToday: false);
-    });
-```
+The rule uses three SQL triggers named by appending `_Insert`, `_Update`, and `_Delete` to the supplied name. When a row moves, both parents are recalculated. Null values are ignored and the stored minimum becomes null when the window contains no non-null values. Use `days: 30, includeToday: false` to count the dates from 29 days ago through yesterday. The first installation recalculates existing parents. The passage of time alone does not run this trigger.
 
-The sequence writes the daily history first. `MaintainMinimum` can then read those rows in the same transaction. Each call appends a step, so the sequence can write to another history table or maintain another minimum with its own destination and window. The same mapping requirements as `MaintainValueHistory` apply. An insert, an update that leaves the watched value equal to its previous value, or a trigger reinstall leaves the history and stored minimum as they were.
+## Prepared first-value trigger
 
-By default, the minimum includes today's current value. Pass `includeToday: false` to use only earlier dates within the same window. With `days: 30`, this considers the preceding 29 UTC dates and stores `null` when the window has no earlier price.
-
-## Add
-
-Declare one `Add` call per SQL trigger. Supply exactly one of `whenInsert`, `whenUpdate`, or `whenDelete` to select the event and the source property. Blueprint names the trigger from the entity, property, and event.
+Use `PreparedTrigger_MaintainFirstValue<TSource, TTarget>` on a child entity to store a value from its first row on the parent. The following method belongs inside `ProductPhoto` and copies the first photo's URL into `Product.PrimaryImageURL`. Import `Blueprint.Entities.Triggers.PreparedTriggers`.
 
 ```csharp
-[EntityTriggers]
-public static void ConfigureTriggers(EntityTriggerBuilder<ProductPriceHistory> triggers)
+/// <summary>Defines how to maintain the first photo's URL on each product.</summary>
+/// <returns>The prepared first-value trigger.</returns>
+public override List<BlueprintEntityTrigger> getDatabaseTriggers()
 {
-    triggers.Add(whenInsert: history => history.NetPrice, steps: MaintainMinimum);
-    triggers.Add(whenUpdate: history => history.NetPrice, steps: MaintainMinimum);
-    triggers.Add(whenDelete: history => history.NetPrice, steps: MaintainMinimum);
-
-    static void MaintainMinimum(RowTriggerBuilder<ProductPriceHistory, decimal?> sequence)
-    {
-        sequence.MaintainParentMinimum<Product>(
-            foreignKey: history => history.ProductID,
-            historyDate: history => history.PriceDate,
-            target: product => product.Lowest30DaysNetPrice,
-            days: 30,
-            includeToday: false);
-    }
-}
-```
-
-`MaintainParentMinimum` uses the selected source value to calculate the minimum for each affected parent. It requires a foreign key to the parent ID, a stored UTC `date`, and a nullable decimal target matching the type and precision of the history value. On update it reacts to changes in the selected value, date, and foreign key. A move between parents recalculates both. Matching declarations for different events may maintain the same target. The minimum uses the stored rows within the UTC window and becomes `null` when none has a value. Enable SQL Server nested triggers when the history is written by another trigger, such as `MaintainValueHistory`.
-
-## MaintainFirstValue
-
-Declare `MaintainFirstValue` on a child entity to store a value from its first row on the parent. The following example copies the first photo's URL into a nullable, database-generated `Product.PrimaryImageURL` property.
-
-```csharp
-[EntityTriggers]
-public static void ConfigureTriggers(EntityTriggerBuilder<ProductPhoto> triggers)
-{
-    triggers.MaintainFirstValue<Product, string?>(
-        name: "TR_ProductPhotos_PrimaryImageURL",
-        foreignKey: photo => photo.ProductID,
-        orderBy: photo => photo.SortOrder,
-        value: photo => photo.URL,
-        target: product => product.PrimaryImageURL);
+    return [new PreparedTrigger_MaintainFirstValue<ProductPhoto, Product>(
+        "TR_ProductPhotos_PrimaryImageURL", nameof(ProductID), nameof(SortOrder), nameof(URL), nameof(Product.PrimaryImageURL))];
 }
 ```
 
 Use a foreign key to the parent ID, a mapped integer sort column, and compatible mapped scalar columns for the value and the nullable target. Give the target a getter and mark it with `[DatabaseGenerated(DatabaseGeneratedOption.Computed)]`. The trigger sorts ascending by the specified column and then by the source ID. If the parent has no source rows, it stores `null`.
 
-SQL Server recalculates the affected parents after inserts, deletes, and changes to the foreign key, sort column, or value column. Moving a row refreshes both parents. Schema synchronization populates existing rows when it installs or repairs the trigger.
-
-## MaintainDistinctRows
-
-Use `MaintainDistinctRows` when other tables determine which rows should exist. For example, a catalog can store one row for each category and attribute used by a listed product. The following declaration assumes that each `Listing` supplies a category, an attribute and an optional text value.
-
-```csharp
-// On CategoryFilter, with a unique index on (CategoryID, AttributeID).
-[EntityTriggers]
-public static void ConfigureTriggers(EntityTriggerBuilder<CategoryFilter> triggers)
-{
-    triggers.MaintainDistinctRows(
-        name: "Sync_CategoryFilters",
-        key: filter => new { filter.CategoryID, filter.AttributeID },
-        rows: db => db.Rows<Listing>()
-            .Where(item => item.IsListed)
-            .Select(item => new
-            {
-                item.CategoryID,
-                item.AttributeID,
-                Value = item.Text == null ? null : item.Text.Trim()
-            }))
-        .WithValues<CategoryFilterValue>(v => v.CategoryFilterID, v => v.Value, row => row.Value)
-        .OnChange<Listing>("TR_Listings_CategoryFilters",
-            (_, changed) => changed.Select(item => new { item.CategoryID, item.AttributeID }),
-            item => new { item.CategoryID, item.AttributeID, item.IsListed, item.Text });
-}
-```
-
-`rows` describes the entire desired result using a composable, parameter-free LINQ projection that SQL Server can execute. Use a named projection such as `new { row.CategoryID }` even for a single key. The projected key names and types must match the target properties. Declare a unique index on those required properties in the same order. Blueprint inserts new keys, keeps the IDs of existing keys, and removes a key when its last source disappears. The rule owns the contents of its target tables.
-
-`WithValues` adds an optional child table with a required foreign key to the parent and a required string column. Declare a unique index on that foreign key followed by the value. Null or empty projected values produce no child. A parent still exists if the query emits its key. Source queries can explicitly trim input, as in the example.
-
-Declare an `OnChange` for **each source table** whose writes can change the result. Its `changed` query contains both the old and new rows from the whole SQL statement. Project both the old and new keys when a row moves. Keep eligibility conditions such as `IsListed` in `rows` so that an item leaving the result also refreshes its old key. Use `db.Rows<T>()` to follow related tables where necessary. The optional final property selector skips updates when all watched properties are unchanged.
-
-Register the source, target and optional child contracts together. Schema synchronization generates one procedure per rule and one trigger per declared change source. Installing or repairing them reconciles existing rows in the schema transaction. Subsequent writes refresh only the affected keys, in the same transaction as the write. During a migration, specify `replaceExisting: true` on an individual `OnChange` to adopt an existing trigger with that exact name on that table.
+Register `ProductPhoto` to install its trigger. The first installation populates existing products in the same transaction that creates the trigger. Subsequent inserts, updates, and deletes recalculate the affected parents. Moving a row refreshes both parents.
 
 ## Registration and existing rows
 
-For either example, call `database.RegisterEntities(typeof(Product))` at startup. Registration includes the referenced contracts, installs the triggers and populates existing rows when it installs or replaces a rule. For the VAT example, it calculates the category multipliers before filling the product prices. Repeating registration keeps unchanged triggers in place. [Schema Synchronization](Database-SchemaSynchronization.md)
+Registration creates missing triggers. The count, first-value, hierarchy-level, calculated-value and parent minimum rules also populate existing rows when they install. The value-history rule begins recording with the first qualifying change after installation. Prepared triggers also support explicit `Install(database)` calls for registered entities. Manage any trigger already present in the database with an explicit SQL migration when its definition needs to change. [Schema Synchronization](Database-SchemaSynchronization.md)
 
 ## Related topics
 

@@ -14,7 +14,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage;
 using Blueprint.Entities;
 using Blueprint.Entities.Annotations;
-using Blueprint.Entities.Triggers;
 using Blueprint.Database.Queries;
 using Blueprint.Fundamentals;
 
@@ -134,6 +133,11 @@ namespace Blueprint.Database
                 EntityTypeBuilder builder = modelBuilder.Entity(concreteType);
                 builder.HasBaseType((Type?)null);
                 builder.ToTable(tableName, attribute.Schema);
+                if (!attribute.UseSqlOutputClause && Database.IsSqlServer())
+                {
+                    builder.Metadata.UseSqlOutputClause(false);
+                }
+
                 foreach (PropertyInfo property in global::Blueprint.Entities.BlueprintEntityTypes.GetProperties(contract))
                 {
                     if (property.IsDefined(typeof(NotMappedAttribute)))
@@ -174,99 +178,6 @@ namespace Blueprint.Database
                     }
                     builder.HasIndex(propertyNames).HasDatabaseName(index.Name).IsUnique(index.IsUnique);
                 }
-            }
-
-            foreach (FirstValueTrigger rule in fEntityTypes.Triggers.FirstValues)
-            {
-                EntityTypeBuilder source = modelBuilder.Entity(fEntityTypes.Types[rule.Source]);
-                EntityTypeBuilder target = modelBuilder.Entity(fEntityTypes.Types[rule.Target]);
-                IMutableProperty? value = source.Metadata.FindProperty(rule.Value);
-                IMutableProperty? destination = target.Metadata.FindProperty(rule.TargetProperty);
-                if (source.Metadata.FindProperty(rule.OrderBy)?.ClrType != typeof(int) || value == null || destination == null || !destination.IsNullable
-                    || (Nullable.GetUnderlyingType(value.ClrType) ?? value.ClrType) != (Nullable.GetUnderlyingType(destination.ClrType) ?? destination.ClrType))
-                {
-                    throw new InvalidOperationException($"Trigger '{rule.Name}' requires a mapped integer sort column and compatible mapped value and nullable target columns.");
-                }
-                source.ToTable(table => table.UseSqlOutputClause(false));
-                target.Property(rule.TargetProperty).ValueGeneratedOnAddOrUpdate();
-            }
-
-            foreach (ValueTrigger rule in fEntityTypes.Triggers.Values)
-            {
-                EntityTypeBuilder target = modelBuilder.Entity(fEntityTypes.Types[rule.Entity]);
-                if (target.Metadata.FindProperty(rule.Target) == null)
-                {
-                    throw new InvalidOperationException($"MaintainValue '{rule.Name}' requires a mapped scalar target.");
-                }
-                target.Property(rule.Target).ValueGeneratedOnAddOrUpdate();
-                target.ToTable(table => table.UseSqlOutputClause(false));
-                foreach (Type related in rule.Inputs.Where(input => input.Navigation != null).Select(input => input.Navigation!.PropertyType).Distinct())
-                {
-                    modelBuilder.Entity(fEntityTypes.Types[related]).ToTable(table => table.UseSqlOutputClause(false));
-                }
-            }
-
-            foreach (Type source in fEntityTypes.Triggers.DistinctRows.SelectMany(rule => rule.Changes).Select(change => change.Entity).Distinct())
-            {
-                modelBuilder.Entity(fEntityTypes.Types[source]).ToTable(table => table.UseSqlOutputClause(false));
-            }
-
-            IEnumerable<Type> historySources = fEntityTypes.Triggers.ValueHistories.Select(rule => rule.Source);
-            IEnumerable<Type> sequenceSources = fEntityTypes.Triggers.Sequences.Select(rule => rule.Source);
-            foreach (Type source in historySources.Concat(sequenceSources).Distinct())
-            {
-                modelBuilder.Entity(fEntityTypes.Types[source]).ToTable(table => table.UseSqlOutputClause(false));
-            }
-
-            foreach (MaintainHistoryMinimumStep minimum in fEntityTypes.Triggers.GetValueHistorySteps().OfType<MaintainHistoryMinimumStep>())
-            {
-                ValueHistoryTrigger rule = minimum.History;
-                EntityTypeBuilder source = modelBuilder.Entity(fEntityTypes.Types[rule.Source]);
-                IMutableProperty? target = source.Metadata.FindProperty(minimum.Minimum.Target);
-                if (target == null || !target.IsNullable || target.ClrType != typeof(decimal?))
-                {
-                    throw new InvalidOperationException($"Trigger '{rule.Name}' requires a mapped nullable decimal minimum target.");
-                }
-                source.Property(minimum.Minimum.Target).ValueGeneratedOnAddOrUpdate();
-            }
-
-            foreach (Type source in fEntityTypes.Triggers.RowTriggers.Select(rule => rule.Source).Distinct())
-            {
-                modelBuilder.Entity(fEntityTypes.Types[source]).ToTable(table => table.UseSqlOutputClause(false));
-            }
-
-            foreach ((Type _, string _, ParentMinimumStep step) in fEntityTypes.Triggers.GetParentMinimums())
-            {
-                EntityTypeBuilder parent = modelBuilder.Entity(fEntityTypes.Types[step.Parent]);
-                IMutableProperty? target = parent.Metadata.FindProperty(step.Target);
-                if (target == null || !target.IsNullable || target.ClrType != typeof(decimal?))
-                {
-                    throw new InvalidOperationException($"A parent minimum requires a mapped nullable decimal target '{step.Parent.Name}.{step.Target}'.");
-                }
-                parent.Property(step.Target).ValueGeneratedOnAddOrUpdate();
-            }
-
-            foreach (HierarchyLevelTrigger rule in fEntityTypes.Triggers.HierarchyLevels)
-            {
-                EntityTypeBuilder entity = modelBuilder.Entity(fEntityTypes.Types[rule.Entity]);
-                if (entity.Metadata.FindProperty(rule.Level)?.ClrType != typeof(int))
-                {
-                    throw new InvalidOperationException($"Trigger '{rule.Name}' requires a mapped integer level on '{rule.Entity.Name}'.");
-                }
-                entity.Property<int>(rule.Level).HasDefaultValue(0).ValueGeneratedOnAddOrUpdate();
-                entity.ToTable(table => table.UseSqlOutputClause(false));
-            }
-
-            foreach (CountTrigger rule in fEntityTypes.Triggers.Counts)
-            {
-                EntityTypeBuilder source = modelBuilder.Entity(fEntityTypes.Types[rule.Source]);
-                source.ToTable(table => table.UseSqlOutputClause(false));
-                EntityTypeBuilder target = modelBuilder.Entity(fEntityTypes.Types[rule.Target]);
-                if (target.Metadata.FindProperty(rule.Counter)?.ClrType != typeof(int))
-                {
-                    throw new InvalidOperationException($"Trigger '{rule.Name}' requires a stored integer counter '{rule.Target.Name}.{rule.Counter}'.");
-                }
-                target.Property<int>(rule.Counter).HasDefaultValue(0).ValueGeneratedOnAddOrUpdate();
             }
 
             foreach ((Type contract, Type concreteType) in fEntityTypes.Types)

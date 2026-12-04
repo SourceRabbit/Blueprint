@@ -7,6 +7,7 @@ using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Data.SqlClient;
 using Blueprint.Entities;
+using Blueprint.Entities.Triggers;
 using Blueprint.Database.Sql.RAMCache;
 using Blueprint.Fundamentals;
 
@@ -164,7 +165,7 @@ namespace Blueprint.Database.Sql
             }
         }
 
-        /// <summary>Synchronizes the schema and fully loads RAM-cached entities after each registration, retaining the previous model on failure.</summary>
+        /// <summary>Synchronizes the schema, installs declared triggers and loads RAM-cached entities, retaining the previous model on failure.</summary>
         /// <exception cref="ObjectDisposedException">The database has been disposed.</exception>
         /// <exception cref="InvalidOperationException">An entity has an invalid table mapping or the cache cannot be synchronized.</exception>
         /// <exception cref="NotSupportedException">The mapping requires a table rename.</exception>
@@ -183,6 +184,7 @@ namespace Blueprint.Database.Sql
                         SqlChangeTracking.InitializeDatabase(context);
                         BlueprintDatabaseContext entityContext = (BlueprintDatabaseContext)context;
                         SqlSchemaInitializer.Initialize(entityContext);
+                        InstallEntityTriggers(entityContext);
                         cache = entityContext.EntityTypes.Types.Keys.Any(contract => typeof(BlueprintEntityRAM).IsAssignableFrom(contract)) ? new SqlEntityCache(entityContext, RAMCacheRefreshInterval) : null;
                     });
                 }
@@ -194,6 +196,33 @@ namespace Blueprint.Database.Sql
                 fRAMCache?.Dispose();
                 fRAMCache = cache;
                 fRAMCache?.Start();
+            }
+        }
+
+        /// <summary>Installs the triggers declared by every registered contract, including related entities.</summary>
+        /// <param name="context">The context with the synchronized model.</param>
+        /// <exception cref="InvalidOperationException">An entity returned a null trigger list or a null trigger.</exception>
+        private void InstallEntityTriggers(BlueprintDatabaseContext context)
+        {
+            foreach ((Type contract, Type implementation) in context.EntityTypes.Types)
+            {
+                Type? declaration = contract.GetMethod(nameof(BlueprintEntity.getDatabaseTriggers), 0, Type.EmptyTypes)?.DeclaringType;
+                if (declaration == typeof(BlueprintEntityDB) || declaration == typeof(BlueprintEntityRAM))
+                {
+                    continue;
+                }
+
+                BlueprintEntity entity = (BlueprintEntity)Activator.CreateInstance(implementation)!;
+                List<BlueprintEntityTrigger> triggers = entity.getDatabaseTriggers()
+                    ?? throw new InvalidOperationException($"Entity '{contract}' returned a null database trigger list.");
+                foreach (BlueprintEntityTrigger trigger in triggers)
+                {
+                    if (trigger == null)
+                    {
+                        throw new InvalidOperationException($"Entity '{contract}' returned a null database trigger.");
+                    }
+                    trigger.Install(this);
+                }
             }
         }
 

@@ -4,6 +4,7 @@
 using Blueprint.Database;
 using Blueprint.Entities;
 using Blueprint.Entities.Annotations;
+using Blueprint.Entities.Triggers;
 using Blueprint.Fundamentals;
 using Microsoft.EntityFrameworkCore;
 using System.ComponentModel.DataAnnotations;
@@ -389,5 +390,11 @@ namespace Blueprint.Tests.Entities
     [Entity]
     public class UnselectedRecord : BlueprintEntity
     {
+        /// <summary>Δηλώνει τη λίστα των triggers της δοκιμαστικής οντότητας.</summary>
+        /// <returns>Κενή λίστα.</returns>
+        public override List<BlueprintEntityTrigger> getDatabaseTriggers()
+        {
+            return [];
+        }
     }
 }

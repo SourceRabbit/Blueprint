@@ -4,7 +4,7 @@
 using Blueprint.Database.Sql;
 using Blueprint.Entities;
 using Blueprint.Entities.Annotations;
-using Blueprint.Entities.Triggers;
+using Blueprint.Entities.Triggers.PreparedTriggers;
 using Blueprint.Fundamentals;
 using Microsoft.Data.SqlClient;
 using System.ComponentModel;
@@ -16,6 +16,13 @@ namespace Blueprint.Tests.Entities.Triggers
     [Entity("hierarchy_nodes")]
     public abstract class HierarchyNode : BlueprintEntityRAM
     {
+        /// <summary>Defines the prepared trigger that maintains stored levels.</summary>
+        /// <returns>The prepared hierarchy-level trigger.</returns>
+        public static PreparedTrigger_MaintainHierarchyLevel<HierarchyNode> CreateLevelTrigger()
+        {
+            return new PreparedTrigger_MaintainHierarchyLevel<HierarchyNode>("TR_Nodes_Level", nameof(ParentID), nameof(Level));
+        }
+
         [Column("parent_key")]
         public abstract long? ParentID { get; set; }
 
@@ -26,23 +33,18 @@ namespace Blueprint.Tests.Entities.Triggers
         public abstract int Level { get; }
 
         public abstract string? Label { get; set; }
-
-        /// <summary>Stores the depth of each node in the tree.</summary>
-        [EntityTriggers]
-        public static void ConfigureTriggers(EntityTriggerBuilder<HierarchyNode> triggers)
-        {
-            triggers.MaintainHierarchyLevel("TR_Nodes_Level", node => node.ParentID, node => node.Level);
-        }
     }
 
-    /// <summary>Checks SQL and Entity API writes, hierarchy validation, schema reconciliation and RAM reads.</summary>
-    internal sealed class HierarchyLevelTriggerTest : BlueprintTest
+    /// <summary>Checks manual hierarchy trigger installation, SQL writes, and RAM reads.</summary>
+    internal sealed class PreparedHierarchyLevelTriggerTest : BlueprintTest
     {
+        /// <summary>Verifies backfill, subtree updates, cycle rejection, and repeated installation.</summary>
         public override void RunTest()
         {
-            string name = "BlueprintHierarchyTest_" + Guid.NewGuid().ToString("N");
-            string master = new SqlConnectionStringBuilder(fDatabaseConnectionString) { InitialCatalog = "master" }.ConnectionString;
-            string connection = new SqlConnectionStringBuilder(fDatabaseConnectionString) { InitialCatalog = name }.ConnectionString;
+            string name = "BlueprintPreparedHierarchy_" + Guid.NewGuid().ToString("N");
+            string server = Environment.GetEnvironmentVariable("BLUEPRINT_TEST_SQL_CONNECTION_STRING") ?? fDatabaseConnectionString;
+            string master = new SqlConnectionStringBuilder(server) { InitialCatalog = "master", Pooling = false }.ConnectionString;
+            string connection = new SqlConnectionStringBuilder(server) { InitialCatalog = name, Pooling = false }.ConnectionString;
             List<BlueprintLanguage> languages = new List<BlueprintLanguage> { new BlueprintLanguage(1, string.Empty) };
             SqlTestHelper.Execute(master, $"CREATE DATABASE [{name}]");
             try
@@ -58,11 +60,12 @@ namespace Blueprint.Tests.Entities.Triggers
                     HierarchyNode leaf = HierarchyNode.Create();
                     leaf.ParentID = branch.ID;
                     HierarchyNode.Insert(leaf);
-                    Assert(root.Level == 0 && branch.Level == 1 && leaf.Level == 2, "Inserts must return the database-generated depths.");
+                    Assert(Depth(connection, leaf.ID) == 0, "Entity registration must leave hierarchy trigger installation to Install.");
+                    HierarchyNode.CreateLevelTrigger().Install(database);
+                    Assert(Depth(connection, root.ID) == 0 && Depth(connection, branch.ID) == 1 && Depth(connection, leaf.ID) == 2, "Installation must calculate the depths of existing nodes.");
                     Assert(HierarchyNode.SingleOrDefault(row => row.ID == leaf.ID)!.Level == 2, "The RAM read must see the original depth.");
-                    branch.ParentID = null;
-                    HierarchyNode.Update(branch);
-                    Assert(branch.Level == 0 && HierarchyNode.SingleOrDefault(row => row.ID == leaf.ID)!.Level == 1, "Promoting a node must refresh its own level and its cached descendants.");
+                    database.ExecuteNonQuery($"UPDATE dbo.hierarchy_nodes SET parent_key=NULL WHERE ID={branch.ID};");
+                    Assert(Depth(connection, branch.ID) == 0 && HierarchyNode.SingleOrDefault(row => row.ID == leaf.ID)!.Level == 1, "Promoting a node must refresh its own level and its cached descendants.");
 
                     SqlTestHelper.Execute(connection, """
                         INSERT dbo.hierarchy_nodes (ID, parent_key) VALUES (104,103),(101,100),(105,NULL),(102,101),(100,NULL),(103,102);
@@ -85,14 +88,31 @@ namespace Blueprint.Tests.Entities.Triggers
                     }
                     SqlTestHelper.Execute(connection, "UPDATE dbo.hierarchy_nodes SET node_depth=99 WHERE ID=104; UPDATE dbo.hierarchy_nodes SET Label=N'edited' WHERE ID=104;");
                     Assert(Depth(connection, 104) == 4, "The stored level must survive direct edits and unrelated column updates.");
-                    SqlTestHelper.Execute(connection, "DISABLE TRIGGER dbo.TR_Nodes_Level ON dbo.hierarchy_nodes; UPDATE dbo.hierarchy_nodes SET node_depth=0;");
+                    SqlTestHelper.Execute(connection, "DROP TRIGGER dbo.TR_Nodes_Level; UPDATE dbo.hierarchy_nodes SET node_depth=0; UPDATE dbo.hierarchy_nodes SET parent_key=104 WHERE ID=100;");
                 }
                 using (SqlDatabase database = new SqlDatabase(name, connection, languages))
                 {
                     database.RegisterEntities(typeof(HierarchyNode));
-                    Assert(Depth(connection, 104) == 4 && HierarchyNode.SingleOrDefault(row => row.ID == 104)!.Level == 4, "Registration must repair and populate the hierarchy before loading RAM.");
+                    Assert(Depth(connection, 104) == 0, "Registration must leave backfill to the prepared trigger.");
+                    PreparedTrigger_MaintainHierarchyLevel<HierarchyNode> trigger = HierarchyNode.CreateLevelTrigger();
+                    try
+                    {
+                        trigger.Install(database);
+                        throw new InvalidOperationException("Installation must reject an existing cycle.");
+                    }
+                    catch (SqlException exception) when (exception.Number == 51001)
+                    {
+                        Assert(SqlTestHelper.Scalar(connection, "SELECT COALESCE(OBJECT_ID(N'dbo.TR_Nodes_Level'), 0)") == 0, "A failed backfill must roll back trigger creation.");
+                    }
+
+                    SqlTestHelper.Execute(connection, "UPDATE dbo.hierarchy_nodes SET parent_key=105 WHERE ID=100;");
+                    trigger.Install(database);
+                    Assert(Depth(connection, 104) == 4 && HierarchyNode.SingleOrDefault(row => row.ID == 104)!.Level == 4, "Explicit installation must repopulate levels and invalidate the RAM snapshot.");
+                    long triggerID = SqlTestHelper.Scalar(connection, "SELECT OBJECT_ID(N'dbo.TR_Nodes_Level')");
+                    trigger.Install(database);
+                    Assert(triggerID == SqlTestHelper.Scalar(connection, "SELECT OBJECT_ID(N'dbo.TR_Nodes_Level')"), "Repeated installation must retain the existing trigger.");
                 }
-                Console.WriteLine($"Hierarchy level tests passed: {getAssertionCount()} assertions.");
+                Console.WriteLine($"Prepared hierarchy level tests passed: {getAssertionCount()} assertions.");
             }
             finally
             {

@@ -10,81 +10,52 @@ using System.Globalization;
 
 namespace Blueprint.Database.Sql.Triggers
 {
-    /// <summary>Builds standalone daily history triggers and ordered update sequences.</summary>
+    /// <summary>Builds prepared daily history triggers with an optional rolling minimum.</summary>
     internal static class SqlValueHistoryTriggers
     {
-        internal const string OWNER = "Blueprint.MaintainValueHistory";
-        internal const string SEQUENCE_OWNER = "Blueprint.TriggerSequence";
-
         private sealed record SourceColumns(IEntityType Entity, StoreObjectIdentifier Table, IProperty Value, string Name, string ID,
             string Column, string StoreType, string ChangedRows);
 
         private sealed record HistoryColumns(SourceColumns Source, string Name, string ForeignKey, string Date, string Value);
 
-        /// <summary>Builds a standalone daily history trigger.</summary>
+        /// <summary>Builds a prepared daily history trigger without an installation-time backfill.</summary>
         /// <param name="context">The context with the finalized entity model.</param>
         /// <param name="sql">The SQL Server identifier helper.</param>
         /// <param name="rule">The declaration of the watched value and history columns.</param>
-        /// <returns>The owned trigger definition.</returns>
+        /// <returns>The installation plan for the prepared trigger.</returns>
         /// <exception cref="InvalidOperationException">A relationship, column or unique index is incompatible.</exception>
-        internal static SqlEntityTriggers.Definition Build(BlueprintDatabaseContext context, ISqlGenerationHelper sql, ValueHistoryTrigger rule)
-        {
-            return Build(context, sql, rule.Name, rule.Source, rule.SourceValue, EntityTriggerDeclarations.ExpandValueHistory(rule).ToArray(), OWNER);
-        }
-
-        /// <summary>Builds the sequence as a single SQL trigger.</summary>
-        /// <param name="context">The context with the finalized entity model.</param>
-        /// <param name="sql">The SQL Server identifier helper.</param>
-        /// <param name="rule">The sequence declaration with its ordered steps.</param>
-        /// <returns>The owned trigger definition.</returns>
-        /// <exception cref="InvalidOperationException">A sequence step has an incompatible mapping.</exception>
-        internal static SqlEntityTriggers.Definition Build(BlueprintDatabaseContext context, ISqlGenerationHelper sql, TriggerSequenceRule rule)
-        {
-            return Build(context, sql, rule.Name, rule.Source, rule.SourceValue, rule.Steps, SEQUENCE_OWNER);
-        }
-
-        /// <summary>Assembles the step SQL behind one update trigger on the source table.</summary>
-        /// <param name="context">The context with the finalized entity model.</param>
-        /// <param name="sql">The SQL Server identifier helper.</param>
-        /// <param name="name">The declared trigger name.</param>
-        /// <param name="sourceType">The entity whose changes run the sequence.</param>
-        /// <param name="sourceValue">The watched source property.</param>
-        /// <param name="steps">The nonempty sequence of operations to emit in order.</param>
-        /// <param name="owner">The extended property used to track the trigger.</param>
-        /// <returns>The trigger definition.</returns>
-        private static SqlEntityTriggers.Definition Build(BlueprintDatabaseContext context, ISqlGenerationHelper sql, string name, Type sourceType,
-            string sourceValue, IReadOnlyList<TriggerSequenceStep> steps, string owner)
+        internal static SqlPreparedTriggers.Plan Build(BlueprintDatabaseContext context, ISqlGenerationHelper sql, ValueHistoryTrigger rule)
         {
             IModel model = context.GetService<IDesignTimeModel>().Model;
-            SourceColumns source = MapSource(sql, model.FindEntityType(context.EntityTypes.Types[sourceType])!, sourceValue, name);
-            Dictionary<ValueHistoryTrigger, HistoryColumns> mappings = steps.OfType<ValueHistorySequenceStep>().Select(step => step.History).Distinct()
-                .ToDictionary(history => history, history => MapHistory(sql, source, model.FindEntityType(context.EntityTypes.Types[history.History])!, history));
-            string triggerName = sql.DelimitIdentifier(name, source.Table.Schema);
-            string historyDates = mappings.Count > 0
-                ? "\n    DECLARE @historyDate date = CONVERT(date, SYSUTCDATETIME());\n    DECLARE @previousDate date = DATEADD(day, -1, @historyDate);"
-                : string.Empty;
-            string availableDays = steps.Any(step => step is MaintainHistoryMinimumStep)
-                ? "\n    DECLARE @availableDays int = DATEDIFF(day, DATEFROMPARTS(1, 1, 1), @historyDate);"
-                : string.Empty;
-            string operations = string.Join("\n\n", steps.Select(step => step switch
+            SourceColumns source = MapSource(sql, model.FindEntityType(context.EntityTypes.Types[rule.Source])!, rule.SourceValue, rule.Name);
+            HistoryColumns history = MapHistory(sql, source, model.FindEntityType(context.EntityTypes.Types[rule.History])!, rule);
+            string triggerName = sql.DelimitIdentifier(rule.Name, source.Table.Schema);
+            string operations = BuildHistoryWrite(history);
+            string availableDays = string.Empty;
+            if (rule.Minimum != null)
             {
-                WriteValueHistoryStep history => BuildHistoryWrite(mappings[history.History]),
-                MaintainHistoryMinimumStep minimum => BuildMinimumUpdate(sql, mappings[minimum.History], minimum.Minimum, name),
-                UpdateFieldStep field => BuildFieldUpdate(sql, source, field, name),
-                _ => throw new InvalidOperationException($"Unsupported step in trigger '{name}'.")
-            }));
+                availableDays = "\n    DECLARE @availableDays int = DATEDIFF(day, DATEFROMPARTS(1, 1, 1), @historyDate);";
+                operations += "\n\n" + BuildMinimumUpdate(sql, history, rule.Minimum, rule.Name);
+            }
+            if (rule.ChangeFlag != null)
+            {
+                operations += "\n\n" + BuildChangeFlagUpdate(sql, source, rule.ChangeFlag, rule.Name);
+            }
             string create = $"""
                 CREATE TRIGGER {triggerName} ON {source.Name} AFTER UPDATE
                 AS
                 BEGIN
                     IF ROWCOUNT_BIG() = 0 RETURN;
                     SET NOCOUNT ON;
-                    IF NOT UPDATE({source.Column}) RETURN;{historyDates}{availableDays}
+                    IF NOT UPDATE({source.Column}) RETURN;
+                    DECLARE @historyDate date = CONVERT(date, SYSUTCDATETIME());
+                    DECLARE @previousDate date = DATEADD(day, -1, @historyDate);{availableDays}
 
                 {operations}
                 END
                 """;
-            return new SqlEntityTriggers.Definition(source.Table.Schema!, source.Table.Name, name, create.ReplaceLineEndings("\n"), null, owner, null);
+            SqlPreparedTriggers.Definition definition = new SqlPreparedTriggers.Definition(triggerName, source.Name, create.ReplaceLineEndings("\n"));
+            return new SqlPreparedTriggers.Plan([definition], null);
         }
 
         /// <summary>Maps the source table and the rows whose watched value actually changed.</summary>
@@ -139,14 +110,14 @@ namespace Blueprint.Database.Sql.Triggers
         {
             StoreObjectIdentifier historyTable = StoreObjectIdentifier.Table(history.GetTableName()!, history.GetSchema());
             IProperty? foreignKey = history.FindProperty(rule.HistoryForeignKey);
-            if (foreignKey == null || foreignKey.IsNullable || !history.GetForeignKeys().Any(key =>
+            if (foreignKey?.ClrType != typeof(long) || foreignKey.IsNullable || !history.GetForeignKeys().Any(key =>
                 key.PrincipalEntityType == source.Entity && key.PrincipalKey.IsPrimaryKey() && key.Properties.Count == 1 && key.Properties[0] == foreignKey))
             {
                 throw new InvalidOperationException($"Trigger '{rule.Name}' requires a required history foreign key to '{rule.Source.Name}.ID'.");
             }
 
             IProperty? historyDate = history.FindProperty(rule.HistoryDate);
-            if (historyDate == null || foreignKey.ValueGenerated != ValueGenerated.Never || historyDate.ValueGenerated != ValueGenerated.Never
+            if (historyDate?.ClrType != typeof(DateOnly) || foreignKey.ValueGenerated != ValueGenerated.Never || historyDate.ValueGenerated != ValueGenerated.Never
                 || !string.Equals(historyDate.GetColumnType(), "date", StringComparison.OrdinalIgnoreCase)
                 || !history.GetIndexes().Any(index => index.IsUnique && index.GetFilter() == null && index.Properties.Count == 2
                     && index.Properties.Contains(foreignKey) && index.Properties.Contains(historyDate)))
@@ -191,32 +162,32 @@ namespace Blueprint.Database.Sql.Triggers
                 """;
         }
 
-        /// <summary>Assigns a constant to the target field of each changed source row.</summary>
+        /// <summary>Marks source rows whose actual changes were recorded in history.</summary>
         /// <param name="sql">The SQL Server identifier helper.</param>
-        /// <param name="source">The mapped source and its change query.</param>
-        /// <param name="step">The target field and assigned value.</param>
+        /// <param name="source">The mapped source columns.</param>
+        /// <param name="property">The property that receives the change flag.</param>
         /// <param name="name">The trigger name used in validation errors.</param>
-        /// <returns>The SQL statement for the assignment.</returns>
-        /// <exception cref="InvalidOperationException">The target is not a writable field or cannot store the assigned value.</exception>
-        private static string BuildFieldUpdate(ISqlGenerationHelper sql, SourceColumns source, UpdateFieldStep step, string name)
+        /// <returns>The SQL statement that sets the change flag.</returns>
+        /// <exception cref="InvalidOperationException">The property is not a distinct stored Boolean flag.</exception>
+        private static string BuildChangeFlagUpdate(ISqlGenerationHelper sql, SourceColumns source, string property, string name)
         {
-            IProperty? target = source.Entity.FindProperty(step.Target);
-            if (target == null || target == source.Value || target.IsKey() || target.IsForeignKey() || target.GetComputedColumnSql() != null
-                || (target.IsConcurrencyToken && target.ValueGenerated == ValueGenerated.OnAddOrUpdate) || (step.Value == null && !target.IsNullable))
+            IProperty? flag = source.Entity.FindProperty(property);
+            if (flag?.ClrType != typeof(bool) || flag == source.Value || flag.IsKey() || flag.IsForeignKey()
+                || flag.GetComputedColumnSql() != null || !string.Equals(flag.GetColumnType(), "bit", StringComparison.OrdinalIgnoreCase))
             {
-                throw new InvalidOperationException($"Trigger '{name}' requires a writable stored target distinct from the watched field for UpdateField '{step.Target}'.");
+                throw new InvalidOperationException($"Trigger '{name}' requires a distinct stored Boolean change flag.");
             }
 
-            string targetColumn = sql.DelimitIdentifier(target.GetColumnName(source.Table)!);
-            string value = target.GetRelationalTypeMapping().GenerateSqlLiteral(step.Value);
+            string column = sql.DelimitIdentifier(flag.GetColumnName(source.Table)!);
             return $"""
-                    UPDATE source SET {targetColumn} = {value}
+                    UPDATE source SET {column} = 1
                     FROM {source.Name} AS source
-                    JOIN ({source.ChangedRows}) AS changes ON changes.SourceID = source.{source.ID};
+                    JOIN ({source.ChangedRows}) AS changes ON changes.SourceID = source.{source.ID}
+                    WHERE source.{column} = 0;
                 """;
         }
 
-        /// <summary>Stores the minimum for the changed rows using recent history and optionally their current value.</summary>
+        /// <summary>Stores the minimum for the changed rows using recent history and their current value.</summary>
         /// <param name="sql">The SQL Server identifier helper.</param>
         /// <param name="history">The mapped source and history columns.</param>
         /// <param name="minimum">The target and UTC window for the calculation.</param>
@@ -226,24 +197,16 @@ namespace Blueprint.Database.Sql.Triggers
         {
             SourceColumns source = history.Source;
             IProperty? target = source.Entity.FindProperty(minimum.Target);
-            if (target == null || target == source.Value || target.IsKey() || target.IsForeignKey()
+            if ((source.Value.ClrType != typeof(decimal) && source.Value.ClrType != typeof(decimal?))
+                || target?.ClrType != typeof(decimal?) || !target.IsNullable || target == source.Value || target.IsKey() || target.IsForeignKey()
                 || target.GetComputedColumnSql() != null || !string.Equals(source.StoreType, target.GetColumnType(), StringComparison.OrdinalIgnoreCase))
             {
-                throw new InvalidOperationException($"Trigger '{name}' requires a distinct stored minimum target with the same SQL type as the source value.");
+                throw new InvalidOperationException($"Trigger '{name}' requires a decimal source value and a distinct nullable decimal minimum target with the same SQL type.");
             }
 
             string targetColumn = sql.DelimitIdentifier(target.GetColumnName(source.Table)!);
             string daysBack = (minimum.Days - 1).ToString(CultureInfo.InvariantCulture);
             string firstHistoryDate = $"DATEADD(day, -CASE WHEN {daysBack} < @availableDays THEN {daysBack} ELSE @availableDays END, @historyDate)";
-            string minimumValue = minimum.IncludeToday
-                ? """
-                        CASE
-                            WHEN changes.NewValue IS NULL THEN past.HistoryMinimum
-                            WHEN past.HistoryMinimum IS NULL OR changes.NewValue < past.HistoryMinimum THEN changes.NewValue
-                            ELSE past.HistoryMinimum
-                        END
-                    """
-                : "    past.HistoryMinimum";
             return $"""
                     UPDATE source SET {targetColumn} = calculated.MinimumValue
                     FROM {source.Name} AS source
@@ -255,7 +218,11 @@ namespace Blueprint.Database.Sql.Triggers
                             AND history.{history.Date} >= {firstHistoryDate} AND history.{history.Date} < @historyDate
                     ) AS past
                     CROSS APPLY (VALUES (
-                    {minimumValue}
+                        CASE
+                            WHEN changes.NewValue IS NULL THEN past.HistoryMinimum
+                            WHEN past.HistoryMinimum IS NULL OR changes.NewValue < past.HistoryMinimum THEN changes.NewValue
+                            ELSE past.HistoryMinimum
+                        END
                     )) AS calculated(MinimumValue)
                     WHERE EXISTS (SELECT calculated.MinimumValue EXCEPT SELECT source.{targetColumn});
                 """;

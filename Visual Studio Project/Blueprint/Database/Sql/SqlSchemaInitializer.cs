@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 using Blueprint.Database.LockFactory;
-using Blueprint.Database.Sql.Triggers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -80,7 +79,6 @@ namespace Blueprint.Database.Sql
             {
                 context.Database.ExecuteSqlRaw(command.CommandText);
             }
-            SqlEntityTriggers.Synchronize(context);
             SqlChangeTracking.InitializeTables(context);
             transaction.Commit();
         }

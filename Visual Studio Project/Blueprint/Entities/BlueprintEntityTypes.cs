@@ -8,7 +8,6 @@ using System.ComponentModel.DataAnnotations.Schema;
 using Blueprint.Localization;
 using Blueprint.Entities;
 using Blueprint.Entities.Annotations;
-using Blueprint.Entities.Triggers;
 using Blueprint.Fundamentals;
 using System.Text.Json;
 
@@ -58,7 +57,6 @@ namespace Blueprint.Entities
                     }
                 }
             }
-            Triggers = EntityTriggerDeclarations.Discover(fTypes.Keys);
             fModelKey = languageKey + "|" + string.Join("|", fTypes.Keys.Select(type => type.AssemblyQualifiedName).OrderBy(name => name, StringComparer.Ordinal));
         }
 
@@ -86,9 +84,6 @@ namespace Blueprint.Entities
                 return fLanguages.Single(language => language.Prefix == string.Empty).ID;
             }
         }
-
-        /// <summary>The triggers declared on the registered entity contracts.</summary>
-        internal EntityTriggerDeclarations Triggers { get; }
 
         /// <summary>The mappings from entity classes to generated subclasses.</summary>
         internal IReadOnlyDictionary<Type, Type> Types

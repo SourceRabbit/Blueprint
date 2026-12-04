@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Nikolaos Siatras
 // SPDX-License-Identifier: MIT
 
+using Blueprint.Entities.Triggers;
 using System.ComponentModel.DataAnnotations.Schema;
 using System.Reflection;
 using System.Text.Json;
@@ -11,6 +12,11 @@ namespace Blueprint.Entities
     /// <summary>The shared identity of every entity, with a unique increasing number per table.</summary>
     public abstract class BlueprintEntity
     {
+        /// <summary>Declares the database triggers to install when the entity is registered.</summary>
+        /// <remarks>Called on a new entity during initialization. Return definitions in installation order without reading or writing entity data.</remarks>
+        /// <returns>The database triggers for this entity.</returns>
+        public abstract List<BlueprintEntityTrigger> getDatabaseTriggers();
+
         /// <summary>The unique long primary key (bigint in SQL Server), populated by the database on insertion.</summary>
         public long ID { get; set; }
 

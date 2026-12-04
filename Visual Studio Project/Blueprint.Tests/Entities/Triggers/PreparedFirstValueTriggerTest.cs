@@ -4,7 +4,7 @@
 using Blueprint.Database.Sql;
 using Blueprint.Entities;
 using Blueprint.Entities.Annotations;
-using Blueprint.Entities.Triggers;
+using Blueprint.Entities.Triggers.PreparedTriggers;
 using Blueprint.Fundamentals;
 using Microsoft.Data.SqlClient;
 using System.ComponentModel.DataAnnotations;
@@ -24,6 +24,14 @@ namespace Blueprint.Tests.Entities.Triggers
     [Entity("first_value_children")]
     public abstract class FirstValueChild : BlueprintEntityDB
     {
+        /// <summary>Defines how to maintain the value from the first child of each parent.</summary>
+        /// <returns>The prepared first-value trigger.</returns>
+        public static PreparedTrigger_MaintainFirstValue<FirstValueChild, FirstValueParent> CreateFirstValueTrigger()
+        {
+            return new PreparedTrigger_MaintainFirstValue<FirstValueChild, FirstValueParent>(
+                "TR_FirstValueChildren", nameof(ParentID), nameof(SortOrder), nameof(Value), nameof(FirstValueParent.FirstValue));
+        }
+
         [Column("parent_id")]
         public abstract long? ParentID { get; set; }
 
@@ -35,18 +43,10 @@ namespace Blueprint.Tests.Entities.Triggers
 
         [MaxLength(100), Column("child_value")]
         public abstract string? Value { get; set; }
-
-        /// <summary>Maintains the value from the first child of each parent.</summary>
-        /// <param name="triggers">The child entity trigger builder.</param>
-        [EntityTriggers]
-        public static void ConfigureTriggers(EntityTriggerBuilder<FirstValueChild> triggers)
-        {
-            triggers.MaintainFirstValue<FirstValueParent, string?>("TR_FirstValueChildren", row => row.ParentID, row => row.SortOrder, row => row.Value, row => row.FirstValue);
-        }
     }
 
-    /// <summary>Verifies first-value maintenance through the entity API and SQL Server.</summary>
-    internal sealed class FirstValueTriggerTest : BlueprintTest
+    /// <summary>Verifies manual installation and first-value maintenance in SQL Server.</summary>
+    internal sealed class PreparedFirstValueTriggerTest : BlueprintTest
     {
         /// <summary>Checks writes, tie-breaking, moving rows, rollback, and initialization of existing parents.</summary>
         public override void RunTest()
@@ -72,12 +72,10 @@ namespace Blueprint.Tests.Entities.Triggers
                     otherID = other.ID;
                     Assert(ReadValue(parentID) == null, "A new parent without children must have a null first value.");
 
-                    FirstValueChild child = FirstValueChild.Create();
-                    child.ParentID = parentID;
-                    child.SortOrder = 10;
-                    child.Value = "original";
-                    FirstValueChild.Insert(child);
-                    Assert(ReadValue(parentID) == "original", "Inserting through the entity API must store the first value.");
+                    SqlTestHelper.Execute(connection, $"INSERT dbo.first_value_children(parent_id, sort_order, child_value) VALUES ({parentID},10,N'original');");
+                    Assert(ReadValue(parentID) == null, "Entity registration must leave first-value trigger installation to Install.");
+                    FirstValueChild.CreateFirstValueTrigger().Install(database);
+                    Assert(ReadValue(parentID) == "original", "Installation must populate the value from the existing child.");
 
                     SqlTestHelper.Execute(connection, $"""
                         INSERT dbo.first_value_children(ID, parent_id, sort_order, child_value)
@@ -102,9 +100,9 @@ namespace Blueprint.Tests.Entities.Triggers
                     SqlTestHelper.Execute(connection, "BEGIN TRANSACTION; DELETE FROM dbo.first_value_children WHERE ID = 1001; ROLLBACK TRANSACTION;");
                     Assert(ReadValue(otherID) == "SECOND", "Rolling back a child delete must roll back the parent's stored value.");
 
-                    FirstValueChild.Delete(row => row.ID == 1001);
+                    SqlTestHelper.Execute(connection, "DELETE dbo.first_value_children WHERE ID = 1001;");
                     Assert(ReadValue(otherID) == "first", "Deleting the first child must promote the next one.");
-                    FirstValueChild.Delete(row => row.ID == 1000);
+                    SqlTestHelper.Execute(connection, "DELETE dbo.first_value_children WHERE ID = 1000;");
                     Assert(ReadValue(otherID) == null, "Deleting the last child must clear the stored value.");
 
                     SqlTestHelper.Execute(connection, $"""
@@ -117,9 +115,20 @@ namespace Blueprint.Tests.Entities.Triggers
                 using (SqlDatabase database = new SqlDatabase(name, connection, languages))
                 {
                     database.RegisterEntities(typeof(FirstValueChild));
+                    FirstValueChild.CreateFirstValueTrigger().Install(database);
                     Assert(ReadValue(parentID) == "backfilled" && ReadValue(otherID) == null, "Installing on an existing schema must populate the new column.");
+                    long triggerID = SqlTestHelper.Scalar(connection, "SELECT OBJECT_ID(N'dbo.TR_FirstValueChildren')");
+                    SqlTestHelper.Execute(connection, """
+                        EXEC sys.sp_addextendedproperty @name=N'Blueprint.MaintainFirstValue', @value=1,
+                            @level0type=N'SCHEMA', @level0name=N'dbo', @level1type=N'TABLE', @level1name=N'first_value_children',
+                            @level2type=N'TRIGGER', @level2name=N'TR_FirstValueChildren';
+                        """);
+                    database.RegisterEntities(typeof(FirstValueChild));
+                    Assert(triggerID == SqlTestHelper.Scalar(connection, "SELECT COALESCE(OBJECT_ID(N'dbo.TR_FirstValueChildren'), 0)"), "Registration must retain an existing first-value trigger from an earlier version.");
+                    FirstValueChild.CreateFirstValueTrigger().Install(database);
+                    Assert(triggerID == SqlTestHelper.Scalar(connection, "SELECT OBJECT_ID(N'dbo.TR_FirstValueChildren')"), "Repeated installation must retain the existing trigger.");
                 }
-                Console.WriteLine($"First-value trigger tests passed: {getAssertionCount()} assertions.");
+                Console.WriteLine($"Prepared first-value trigger tests passed: {getAssertionCount()} assertions.");
             }
             finally
             {

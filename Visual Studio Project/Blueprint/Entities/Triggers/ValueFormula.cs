@@ -10,24 +10,35 @@ namespace Blueprint.Entities.Triggers
     /// <summary>A scalar input on the maintained row or one of its direct references.</summary>
     internal sealed record ValueInput(PropertyInfo? Navigation, PropertyInfo Property);
 
-    /// <summary>A stored decimal formula shared by trigger generation and dependency ordering.</summary>
-    internal sealed class ValueTrigger
+    /// <summary>Validates a stored decimal formula and resolves its mapped inputs for SQL generation.</summary>
+    internal sealed class ValueFormula
     {
         private readonly LambdaExpression fFormula;
 
-        internal ValueTrigger(string name, Type entity, string target, LambdaExpression formula)
+        /// <summary>Validates the formula and records the properties that supply the inputs.</summary>
+        /// <param name="name">The name of the trigger that maintains the result.</param>
+        /// <param name="entity">The entity that stores the result.</param>
+        /// <param name="target">The property that stores the result.</param>
+        /// <param name="formula">The expression that computes the stored value.</param>
+        internal ValueFormula(string name, Type entity, string target, LambdaExpression formula)
         {
             Name = name;
             Entity = entity;
             Target = target;
             fFormula = formula;
             HashSet<ValueInput> inputs = new HashSet<ValueInput>();
-            Translate(input =>
+            Translate(CollectInput);
+            Inputs = inputs.ToArray();
+
+            string CollectInput(ValueInput input)
             {
+                if ((input.Navigation?.PropertyType ?? entity) == entity && input.Property.Name == target)
+                {
+                    throw new ArgumentException($"MaintainValue formula '{name}' cannot use its own stored result.", nameof(formula));
+                }
                 inputs.Add(input);
                 return input.Property.Name;
-            });
-            Inputs = inputs.ToArray();
+            }
         }
 
         /// <summary>Renders the validated arithmetic with physical column references supplied by the provider.</summary>

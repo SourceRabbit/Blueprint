@@ -19,5 +19,8 @@ namespace Blueprint.Entities.Annotations
 
         /// <summary>The SQL Server table schema.</summary>
         public string Schema { get; set; } = "dbo";
+
+        /// <summary>Controls direct SQL Server OUTPUT for writes. Set to false for tables with enabled triggers.</summary>
+        public bool UseSqlOutputClause { get; set; } = true;
     }
 }

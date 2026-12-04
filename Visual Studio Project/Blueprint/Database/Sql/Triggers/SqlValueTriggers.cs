@@ -13,13 +13,22 @@ namespace Blueprint.Database.Sql.Triggers
     {
         private sealed record Reference(INavigation Navigation, string Alias, string Table, string Key, string ForeignKey);
 
-        /// <summary>Resolves the formula through the EF model and emits one trigger for each input table reference.</summary>
-        internal static IEnumerable<SqlEntityTriggers.Definition> Build(BlueprintDatabaseContext context, ISqlGenerationHelper sql, ValueTrigger rule)
+        /// <summary>Resolves the formula through the EF model and builds the primary trigger and its dependency triggers.</summary>
+        /// <param name="context">The context containing the registered entity mappings.</param>
+        /// <param name="sql">The SQL Server identifier helper.</param>
+        /// <param name="rule">The validated formula and its destination property.</param>
+        /// <returns>The definitions and the single backfill statement for this formula.</returns>
+        internal static SqlPreparedTriggers.Plan Build(BlueprintDatabaseContext context, ISqlGenerationHelper sql, ValueFormula rule)
         {
             IEntityType entity = context.Model.FindEntityType(context.EntityTypes.Types[rule.Entity])!;
             StoreObjectIdentifier table = StoreObjectIdentifier.Table(entity.GetTableName()!, entity.GetSchema());
             string owner = sql.DelimitIdentifier(table.Name, table.Schema);
-            IProperty target = entity.FindProperty(rule.Target)!;
+            IProperty? target = entity.FindProperty(rule.Target);
+            if (target == null || (target.ClrType != typeof(decimal) && target.ClrType != typeof(decimal?))
+                || target.IsForeignKey() || target.GetComputedColumnSql() != null)
+            {
+                throw new InvalidOperationException($"MaintainValue '{rule.Name}' requires a writable stored decimal target '{rule.Entity.Name}.{rule.Target}'.");
+            }
             string targetColumn = sql.DelimitIdentifier(target.GetColumnName(table)!);
             string key = sql.DelimitIdentifier(entity.FindPrimaryKey()!.Properties.Single().GetColumnName(table)!);
             Dictionary<string, Reference> references = new Dictionary<string, Reference>(StringComparer.Ordinal);
@@ -43,11 +52,13 @@ namespace Blueprint.Database.Sql.Triggers
             }
 
             Dictionary<ValueInput, string> columns = new Dictionary<ValueInput, string>();
+            bool requiresNestedTriggers = false;
             foreach (ValueInput input in rule.Inputs)
             {
                 IEntityType source = input.Navigation == null ? entity : references[input.Navigation.Name].Navigation.TargetEntityType;
                 IProperty property = source.FindProperty(input.Property.Name) ?? throw new InvalidOperationException($"MaintainValue '{rule.Name}' requires a stored decimal '{input.Property.Name}'.");
                 columns.Add(input, sql.DelimitIdentifier(property.GetColumnName(StoreObjectIdentifier.Table(source.GetTableName()!, source.GetSchema()))!));
+                requiresNestedTriggers |= property.ValueGenerated == ValueGenerated.OnAddOrUpdate;
             }
             string formula = rule.Translate(input => (input.Navigation == null ? "r" : references[input.Navigation.Name].Alias) + "." + columns[input]);
             string joins = string.Join("\n", references.Values.Select(reference =>
@@ -63,7 +74,10 @@ namespace Blueprint.Database.Sql.Triggers
             string backfill = Update(string.Empty);
             IEnumerable<string> watched = columns.Where(pair => pair.Key.Navigation == null).Select(pair => pair.Value)
                 .Concat(references.Values.Select(reference => reference.ForeignKey)).Append(targetColumn);
-            yield return Create(sql, rule.Name, entity, owner, watched, Update($"JOIN inserted AS i ON i.{key} = r.{key}"), backfill);
+            List<SqlPreparedTriggers.Definition> definitions =
+            [
+                Create(sql, rule.Name, entity, watched, Update($"JOIN inserted AS i ON i.{key} = r.{key}"))
+            ];
 
             foreach ((string name, Reference reference) in references)
             {
@@ -73,19 +87,20 @@ namespace Blueprint.Database.Sql.Triggers
                 {
                     throw new InvalidOperationException($"MaintainValue dependency trigger '{dependencyName}' exceeds 128 characters.");
                 }
-                yield return Create(sql, dependencyName, reference.Navigation.TargetEntityType, owner, inputs,
-                    Update($"JOIN inserted AS i ON i.{reference.Key} = r.{reference.ForeignKey}"), backfill);
+                definitions.Add(Create(sql, dependencyName, reference.Navigation.TargetEntityType, inputs,
+                    Update($"JOIN inserted AS i ON i.{reference.Key} = r.{reference.ForeignKey}")));
             }
+            return new SqlPreparedTriggers.Plan(definitions, backfill, requiresNestedTriggers);
         }
 
         /// <summary>Restricts updates to affected rows and columns and avoids firing another update for an equal value.</summary>
-        private static SqlEntityTriggers.Definition Create(ISqlGenerationHelper sql, string name, IEntityType entity, string owner, IEnumerable<string> inputs, string update, string backfill)
+        private static SqlPreparedTriggers.Definition Create(ISqlGenerationHelper sql, string name, IEntityType entity, IEnumerable<string> inputs, string update)
         {
-            string table = entity.GetTableName()!;
-            string schema = entity.GetSchema()!;
+            string triggerName = sql.DelimitIdentifier(name, entity.GetSchema());
+            string sourceName = sql.DelimitIdentifier(entity.GetTableName()!, entity.GetSchema());
             string guard = string.Join(" OR ", inputs.Distinct(StringComparer.Ordinal).Select(column => $"UPDATE({column})"));
             string create = $"""
-                CREATE TRIGGER {sql.DelimitIdentifier(name, schema)} ON {sql.DelimitIdentifier(table, schema)} AFTER INSERT, UPDATE
+                CREATE TRIGGER {triggerName} ON {sourceName} AFTER INSERT, UPDATE
                 AS
                 BEGIN
                     IF ROWCOUNT_BIG() = 0 RETURN;
@@ -94,7 +109,7 @@ namespace Blueprint.Database.Sql.Triggers
                     {update}
                 END
                 """;
-            return new SqlEntityTriggers.Definition(schema, table, name, create.ReplaceLineEndings("\n"), backfill, SqlEntityTriggers.VALUE_OWNER, owner);
+            return new SqlPreparedTriggers.Definition(triggerName, sourceName, create.ReplaceLineEndings("\n"));
         }
     }
 }

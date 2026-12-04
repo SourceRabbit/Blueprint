@@ -2,7 +2,7 @@
 
 `RegisterEntities` compares the registered model with SQL Server and applies supported schema changes immediately. Blueprint does not require a separate EF migration command or migration-history table for this synchronization.
 
-## Trigger synchronization
+## Register entities
 
 ```csharp
 database.RegisterEntities(typeof(Product));
@@ -44,29 +44,17 @@ RAM-cache prerequisites include database-level Change Tracking and snapshot-isol
 
 Registration requires appropriate SQL permissions, including creation or alteration of objects when needed. It can fail for incompatible existing data, duplicate values in a proposed unique index, invalid relationships, or unsupported type changes. Resolve the reported model or data problem before retrying.
 
-## Entity count triggers
+## Prepared triggers
 
-For C# declarations and examples of `MaintainCount`, `MaintainHierarchyLevel`, `MaintainValue` and `MaintainDistinctRows`, see [Entity Triggers](Entitites-EntityTriggers.md).
+Return prepared triggers from each entity's `getDatabaseTriggers()` method. Registration synchronizes tables, columns and relationships, then installs the declared triggers before loading the RAM cache. Each prepared rule installs in its own transaction. If a later rule fails, the previous active model stays available and any already committed schema and triggers can be reused on retry. See [Entity Triggers](Entitites-EntityTriggers.md).
 
-A public static method marked `[EntityTriggers]` receives an `EntityTriggerBuilder<TSource>`. For example, this method on an inventory item counts rows with a non-null owner and includes only items that are listed.
-
-```csharp
-[EntityTriggers]
-public static void ConfigureTriggers(EntityTriggerBuilder<Item> triggers)
-{
-    triggers.MaintainCount<Owner>("TR_Items_OwnerCount", item => item.OwnerID, owner => owner.ItemCount, item => item.IsListed);
-}
-```
-
-Import `Blueprint.Entities.Annotations` and `Blueprint.Entities.Triggers`. Use a mapped foreign key to the target ID and a stored `int` counter. Declare the counter with `[DefaultValue(0), DatabaseGenerated(DatabaseGeneratedOption.Computed)]` when the target may also be registered on its own. With these attributes, the target can expose the counter as `public abstract int ItemCount { get; }`. The source rule otherwise configures the zero default and database-generated value automatically. Each counter has one owner rule. The optional predicate supports direct non-nullable Boolean, enum and integer properties, numeric or enum literals, comparisons, and Boolean AND, OR and NOT. Unsupported expressions fail registration.
-
-SQL Server installs the trigger and initializes existing counts in the same schema transaction. Regular inserts, updates and deletes from any client adjust counters for the affected keys, including multi-row statements and transactions that roll back. Moving a row between owners adjusts both counters. An unchanged trigger is retained. Synchronization replaces changed or disabled Blueprint count triggers and removes obsolete Blueprint count triggers on registered source tables. Unmanaged triggers are preserved. Bulk-copy tools must fire triggers to participate; operations that bypass triggers, such as truncating the source table, require a recount.
+A [prepared value-history trigger](Entitites-EntityTriggers.md#prepared-value-history-trigger) starts recording on the first change after installation and preserves existing history.
 
 ## Maintained decimal values
 
-Declare a stored price with `[Precision(18, 2), DatabaseGenerated(DatabaseGeneratedOption.Computed)]` and a public abstract getter. In the entity's `[EntityTriggers]` method, declare the formula using `triggers.MaintainValue("TR_Items_Gross", item => item.Gross, item => item.Net * item.Category.Factor);`. A category can declare its own rule with `triggers.MaintainValue("TR_Categories_Factor", category => category.Factor, category => 1m + category.Rate / 100m);`. Give a required generated column a database default for the initial insert.
+Declare a stored price with `[Precision(18, 2), DatabaseGenerated(DatabaseGeneratedOption.Computed)]` and a public abstract getter. Give a required generated column a database default for the initial insert. Return `PreparedTrigger_MaintainValue<TEntity>` from `getDatabaseTriggers()` and register the entities.
 
-The formula supports decimal literals, mapped decimal or nullable decimal properties on the entity or a direct reference, and addition, subtraction, multiplication and division. SQL Server propagates nulls and rounds the result to the scale of the destination column. Reference updates propagate through SQL Server's nested AFTER triggers in the same transaction. Each maintained property has one rule and the dependency graph must be acyclic. Schema synchronization installs the row and reference triggers and fills existing values.
+The formula supports decimal literals, mapped decimal or nullable decimal properties on the entity or a direct reference, and addition, subtraction, multiplication and division. SQL Server propagates nulls and rounds the result to the scale of the destination column. Installation creates any missing row and reference triggers and fills existing values in the same transaction. See [Prepared value trigger](Entitites-EntityTriggers.md#prepared-value-trigger) for a chained calculation.
 
 ## Generated IDs
 

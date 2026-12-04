@@ -40,41 +40,38 @@ namespace Blueprint.Tests
                 return 0;
             }
 
-            if (args.Contains("--distinct-rows"))
-            {
-                new Entities.Triggers.DistinctRowsTest().RunTest();
-                return 0;
-            }
-
             if (args.Contains("--hierarchy-level"))
             {
-                new Entities.Triggers.HierarchyLevelTriggerTest().RunTest();
+                new Entities.Triggers.PreparedHierarchyLevelTriggerTest().RunTest();
                 return 0;
             }
 
             if (args.Contains("--entity-values"))
             {
-                Entities.Triggers.ValueTriggerTest valueTest = new Entities.Triggers.ValueTriggerTest();
+                Entities.Triggers.PreparedValueTriggerTest valueTest = new Entities.Triggers.PreparedValueTriggerTest();
                 valueTest.RunTest();
                 return 0;
             }
 
             if (args.Contains("--entity-first-values"))
             {
-                new Entities.Triggers.FirstValueTriggerTest().RunTest();
+                new Entities.Triggers.PreparedFirstValueTriggerTest().RunTest();
                 return 0;
             }
 
             if (args.Contains("--entity-value-history"))
             {
-                new Entities.Triggers.ValueHistoryTriggerTest().RunTest();
+                Entities.Triggers.PreparedValueHistoryTriggerTest preparedHistory = new Entities.Triggers.PreparedValueHistoryTriggerTest();
+                preparedHistory.RunTest();
                 return 0;
             }
 
             if (args.Contains("--entity-triggers"))
             {
-                Entities.Triggers.CountTriggerTest triggerTest = new Entities.Triggers.CountTriggerTest();
+                Entities.Triggers.PreparedCountTriggerTest triggerTest = new Entities.Triggers.PreparedCountTriggerTest();
                 triggerTest.RunTest();
+                new Entities.Triggers.AutomaticEntityTriggerTest().RunTest();
+                new Entities.Triggers.PreparedParentMinimumTriggerTest().RunTest();
                 return 0;
             }
 

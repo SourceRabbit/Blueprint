@@ -98,15 +98,21 @@ namespace Blueprint.Database
             }
         }
 
-        /// <summary>Registers a batch of entity contracts and synchronizes the schema and RAM cache once.</summary>
+        /// <summary>Registers a batch of entity contracts and synchronizes the schema, database triggers and RAM cache.</summary>
         /// <param name="entityTypes">The contracts, supplied individually or as a collection.</param>
         /// <remarks>An empty batch is a no-op. A nonempty batch resynchronizes even previously registered contracts.</remarks>
         /// <exception cref="ArgumentNullException">The collection or one of its elements is null.</exception>
         /// <exception cref="ArgumentException">An entity type is not a valid contract.</exception>
         /// <exception cref="ObjectDisposedException">The database has been disposed.</exception>
+        /// <exception cref="InvalidOperationException">Registration was called during database initialization.</exception>
         /// <exception cref="Exception">Synchronization or cache loading fails.</exception>
         public void RegisterEntities(params IEnumerable<Type> entityTypes)
         {
+            if (Monitor.IsEntered(fSyncRoot))
+            {
+                throw new InvalidOperationException("Register entities outside database initialization.");
+            }
+
             lock (fSyncRoot)
             {
                 ObjectDisposedException.ThrowIf(fIsDisposed, this);
@@ -347,6 +353,7 @@ namespace Blueprint.Database
                     options.ReplaceService<IModelCacheKeyFactory, EntityModelCacheKey>();
                     BlueprintEntityTypes entityTypes = new BlueprintEntityTypes(fEntityTypes, fLanguages);
                     (BlueprintDatabaseContext? Context, bool IsAvailable)[] candidates = new (BlueprintDatabaseContext?, bool)[fPoolSize];
+                    (BlueprintDatabaseContext? Context, bool IsAvailable)[] previous = fContextPool;
                     try
                     {
                         for (int index = 0; index < candidates.Length; index++)
@@ -355,16 +362,18 @@ namespace Blueprint.Database
                             candidates[index] = (context, true);
                             _ = context.Model;
                         }
+                        // Synchronous initialization can reserve the candidate contexts while the pool lock keeps them private.
+                        fContextPool = candidates;
                         initialize(candidates[0].Context!);
-                        foreach ((BlueprintDatabaseContext? context, bool _) in fContextPool)
+                        foreach ((BlueprintDatabaseContext? context, bool _) in previous)
                         {
                             context?.DisposePermanently();
                         }
-                        fContextPool = candidates;
                         fModelChanged = false;
                     }
                     catch
                     {
+                        fContextPool = previous;
                         foreach ((BlueprintDatabaseContext? context, bool _) in candidates)
                         {
                             context?.DisposePermanently();
