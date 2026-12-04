@@ -49,7 +49,7 @@ This manual describes the consumer API available in this repository. Examples ta
 - [FileStorage](Storage/Storage-FileStorage.md) defines how to save file bytes with a size limit and optional extension restrictions.
   - [LocalFileStorage](Storage/Storage-LocalFileStorage.md) saves files on disk under names derived from their SHA-256 hash and timestamp, and returns their public URLs.
 
-## Background Tasks
+## Blueprint Background Tasks
 
 - [Background Tasks](BackgroundTasks.md): register work, use interval or daily schedules, and control execution.
 
