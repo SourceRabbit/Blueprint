@@ -38,4 +38,4 @@ Pass the exact URL returned by `Save` to `Delete`. The provider resolves it bene
 
 ## Related topics
 
-[FileStorage and validation](Storage-FileStorage.md) · [Class source](../Visual%20Studio%20Project/Blueprint/Storage/Files/LocalFileStorage.cs) · [User manual](README.md)
+[FileStorage and validation](Storage-FileStorage.md) · [Class source](../../Visual%20Studio%20Project/Blueprint/Storage/Files/LocalFileStorage.cs) · [User manual](../README.md)

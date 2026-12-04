@@ -6,7 +6,7 @@ This page covers SQL Server initialization, writing and reading events, counting
 
 ## Create a SQL log
 
-Add a Blueprint reference and its dependencies as described in [Getting Started](GettingStarted.md). `SqlLog` is independent of `BlueprintDatabase`: it does not require an active entity database, entity registration, or NLog configuration.
+Add a Blueprint reference and its dependencies as described in [Getting Started](../GettingStarted.md). `SqlLog` is independent of `BlueprintDatabase`: it does not require an active entity database, entity registration, or NLog configuration.
 
 This complete console example creates the log database and table if they are missing, then writes two events:
 
@@ -235,4 +235,4 @@ There is no automatic retention policy. Call `DeleteFromLog` explicitly when cle
 
 ## Related topics
 
-[BlueprintLog](Log-BlueprintLog.md) · [Getting Started](GettingStarted.md) · [SQL Server](Database-SqlDatabase.md) · [Transactions](Database-Transactions.md) · [Contributing](Contributing.md)
+[BlueprintLog](Log-BlueprintLog.md) · [Getting Started](../GettingStarted.md) · [SQL Server](../Database/Database-SqlDatabase.md) · [Transactions](../Database/Database-Transactions.md) · [Contributing](../Contributing.md)

@@ -14,7 +14,7 @@ See the [Blueprint documentation](https://github.com/SourceRabbit/Blueprint/tree
 
 - .NET 10 SDK and C# 14.
 - An accessible SQL Server instance.
-- SQL permissions for data access and for database creation or schema updates when needed. RAM caching has [additional SQL requirements](.wiki/Database-RAMCaching.md#sql-server-requirements).
+- SQL permissions for data access and for database creation or schema updates when needed. RAM caching has [additional SQL requirements](.wiki/Database/Database-RAMCaching.md#sql-server-requirements).
 
 ## Installation
 
@@ -41,7 +41,7 @@ In Visual Studio, right-click your project, select **Manage NuGet Packages**, th
 
 After adding a Blueprint reference, define an entity contract, configure the database and languages, and register the contract. The successfully initialized database becomes active for Entity API calls automatically.
 
-Once the [Product contract](.wiki/Database-EShopCheckoutTutorial.md#define-a-contract) is registered and `database` is active:
+Once the [Product contract](.wiki/Database/Database-EShopCheckoutTutorial.md#define-a-contract) is registered and `database` is active:
 
 ```csharp
 using Blueprint.Entities;
@@ -57,7 +57,7 @@ transaction.AddInsert(product);
 await database.TransactionFactory.ExecuteTransactionAsync(transaction);
 ```
 
-The [complete checkout example](.wiki/Database-EShopCheckoutTutorial.md#complete-example-in-main) includes the entity contracts, database initialization, user and basket creation, transactional checkout, stock updates, and shutdown. Editing a loaded entity does not save it automatically; persistence is explicit.
+The [complete checkout example](.wiki/Database/Database-EShopCheckoutTutorial.md#complete-example-in-main) includes the entity contracts, database initialization, user and basket creation, transactional checkout, stock updates, and shutdown. Editing a loaded entity does not save it automatically; persistence is explicit.
 
 ## Documentation
 

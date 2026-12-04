@@ -47,4 +47,4 @@ Writes go directly to the final names. An interrupted write can leave a partial 
 
 ## Related topics
 
-[BlueprintFileSystem API](FileSystem-BlueprintFileSystem.md) · [FtpFileSystem](FileSystem-FtpFileSystem.md) · [Class source](../Visual%20Studio%20Project/Blueprint/FileSystem/Local/LocalFileSystem.cs) · [User manual](README.md)
+[BlueprintFileSystem API](FileSystem-BlueprintFileSystem.md) · [FtpFileSystem](FileSystem-FtpFileSystem.md) · [Class source](../../Visual%20Studio%20Project/Blueprint/FileSystem/Local/LocalFileSystem.cs) · [User manual](../README.md)

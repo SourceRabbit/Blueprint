@@ -17,7 +17,7 @@ For a complete initialization example, see [SQL Server](Database-SqlDatabase.md#
 
 The protected base constructor receives a database name, a connection string, a `List<BlueprintLanguage>`, and an optional `int poolSize = 10`. The pool size sets the number of EF Core contexts for this instance. Values below 1 throw `ArgumentOutOfRangeException`. The base constructor validates and stores the settings, captures an independent language configuration, and creates the instance's transaction factory. The base constructor does not open a database connection. The concrete provider initializes and activates the database before applications use the Entity API.
 
-The language list must be nonempty, with unique IDs and case-insensitively unique prefixes. Exactly one language must have an empty prefix; that language is the default. Changing the original list after construction does not reconfigure the database. See [Multilingual Entities](Entitites-MultilingualEntities.md) for the full language rules and translation behavior.
+The language list must be nonempty, with unique IDs and case-insensitively unique prefixes. Exactly one language must have an empty prefix; that language is the default. Changing the original list after construction does not reconfigure the database. See [Multilingual Entities](../Entities/Entitites-MultilingualEntities.md) for the full language rules and translation behavior.
 
 The database name, connection settings, languages, and pool size are fixed at construction. To change them, finish existing work, dispose the database, and initialize a new instance with the required configuration.
 
@@ -72,7 +72,7 @@ Reading `database.ConnectionString` does not open a connection. The property has
 
 The independent language configuration captured during construction. Each `BlueprintLanguage` exposes a read-only `ID` and `Prefix`. The language with an empty prefix is the default, regardless of its ID or position in the list.
 
-Use `database.Languages` to inspect the configured languages. Changing the list originally passed to the constructor does not change this snapshot or rebuild the model. A new language configuration requires a new database instance. See [Multilingual Entities](Entitites-MultilingualEntities.md).
+Use `database.Languages` to inspect the configured languages. Changing the list originally passed to the constructor does not change this snapshot or rebuild the model. A new language configuration requires a new database instance. See [Multilingual Entities](../Entities/Entitites-MultilingualEntities.md).
 
 ### TransactionFactory
 
@@ -168,7 +168,7 @@ Replace `123` with the intended existing product ID; an unmatched ID affects zer
 
 ### RegisterEntities
 
-`void RegisterEntities(params IEnumerable<Type> entityTypes)` accepts individual types or a collection. Pass all startup contracts in one call so the provider synchronizes the schema once and loads each discovered RAM table once. Each contract must be a public, non-sealed class derived from `BlueprintEntityDB` or `BlueprintEntityRAM` and marked with `[Entity]`. See [BlueprintEntity](Entitites-BlueprintEntity.md).
+`void RegisterEntities(params IEnumerable<Type> entityTypes)` accepts individual types or a collection. Pass all startup contracts in one call so the provider synchronizes the schema once and loads each discovered RAM table once. Each contract must be a public, non-sealed class derived from `BlueprintEntityDB` or `BlueprintEntityRAM` and marked with `[Entity]`. See [BlueprintEntity](../Entities/Entitites-BlueprintEntity.md).
 
 ```csharp
 database.RegisterEntities(typeof(Product), typeof(WebsiteUser));
@@ -210,7 +210,7 @@ product.SKU = "CAMERA-NEW-001";
 product.Price = 120m;
 ```
 
-Both examples leave the product unsaved. Persist a fully populated entity explicitly through the Entity API or a queued transaction operation. See [Queries and CRUD](Entitites-BlueprintEntity.md#queries-and-crud).
+Both examples leave the product unsaved. Persist a fully populated entity explicitly through the Entity API or a queued transaction operation. See [Queries and CRUD](../Entities/Entitites-BlueprintEntity.md#queries-and-crud).
 
 ### Dispose
 
@@ -236,7 +236,7 @@ Stop background managers that use the database before disposal. For `SqlDatabase
 
 Use `BlueprintDatabase` for configuration, registration, transactions, and lifetime management. Applications create and access data through entity methods such as `Product.Create()`, `Product.Where(...)`, `Product.Insert(...)`, and `Product.Update(...)`. Import `Blueprint.Entities` to use these static extensions.
 
-The public `Create<TEntity>()` helper supports Blueprint's implementation; application code uses the entity's `Create()` method. Query and command helpers are internal, and the former `Collection<TEntity>()` API has been removed. See [Queries and CRUD](Entitites-BlueprintEntity.md#queries-and-crud).
+The public `Create<TEntity>()` helper supports Blueprint's implementation; application code uses the entity's `Create()` method. Query and command helpers are internal, and the former `Collection<TEntity>()` API has been removed. See [Queries and CRUD](../Entities/Entitites-BlueprintEntity.md#queries-and-crud).
 
 Editing an entity changes that object only. Persist changes explicitly through the Entity API or queue them in a transaction. There is no separate consumer `SaveChanges()` step.
 
@@ -246,7 +246,7 @@ Keep one active `BlueprintDatabase` per process. Successful provider initializat
 
 Keep the instance alive while queries, writes, transactions, or background tasks use it. Deferred queries remain bound to their original database and require it when enumerated. Use a using block to ensure disposal even when registration or application work fails.
 
-Stop or dispose independent `BackgroundTasksManager` instances that use the database before disposing the database itself. Database disposal does not stop those managers. See [Background Tasks](BackgroundTasks.md) for the recommended lifetime arrangement.
+Stop or dispose independent `BackgroundTasksManager` instances that use the database before disposing the database itself. Database disposal does not stop those managers. See [Background Tasks](../BackgroundTasks.md) for the recommended lifetime arrangement.
 
 Disposal calls the provider's resource-release hook, closes the context, and clears the active registration. Repeated disposal is safe. Operations tied to a disposed instance reject further use; static Entity API calls require a newly initialized database with the relevant contracts registered.
 
@@ -254,4 +254,4 @@ The base class reserves a separate pooled context for each concurrent operation.
 
 ## Related topics
 
-[SQL Server](Database-SqlDatabase.md) · [MySQL (Coming Soon)](Database-MySqlServer.md) · [Transactions](Database-Transactions.md) · [Getting Started](GettingStarted.md) · [User manual](README.md)
+[SQL Server](Database-SqlDatabase.md) · [MySQL (Coming Soon)](Database-MySqlServer.md) · [Transactions](Database-Transactions.md) · [Getting Started](../GettingStarted.md) · [User manual](../README.md)

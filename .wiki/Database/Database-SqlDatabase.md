@@ -2,9 +2,9 @@
 
 `SqlDatabase`, in the `Blueprint.Database.Sql` namespace, is Blueprint's Microsoft SQL Server provider. It inherits configuration, entity registration, and resource management from the abstract [BlueprintDatabase](Database-BlueprintDatabase.md) class and implements `IDisposable`.
 
-This guide covers connection settings, languages, entity registration, and application lifetime. Its complete example follows the [EntitiesTutorial](../Visual%20Studio%20Project/Blueprint.Tests/Tutorial1/EntitiesTutorial.cs) initialization flow.
+This guide covers connection settings, languages, entity registration, and application lifetime. Its complete example follows the [EntitiesTutorial](../../Visual%20Studio%20Project/Blueprint.Tests/Tutorial1/EntitiesTutorial.cs) initialization flow.
 
-Before writing code, read [Contributing](Contributing.md). Follow [Getting Started](GettingStarted.md) to reference Blueprint in a .NET 10 application using C# 14.
+Before writing code, read [Contributing](../Contributing.md). Follow [Getting Started](../GettingStarted.md) to reference Blueprint in a .NET 10 application using C# 14.
 
 ## Configuration and languages
 
@@ -24,7 +24,7 @@ The language list must satisfy these rules:
 - Exactly one language has `string.Empty` as its prefix. This is the default language, regardless of its ID or position in the list.
 - Null languages, null prefixes, and nonempty whitespace-only prefixes are rejected.
 
-The database keeps an independent copy of the list. Changing the supplied list later does not reconfigure its languages. After activation, read the configured languages through `database.Languages`. For translation storage, language selection, and changing language configurations, see [Multilingual Entities](Entitites-MultilingualEntities.md).
+The database keeps an independent copy of the list. Changing the supplied list later does not reconfigure its languages. After activation, read the configured languages through `database.Languages`. For translation storage, language selection, and changing language configurations, see [Multilingual Entities](../Entities/Entitites-MultilingualEntities.md).
 
 ### A database with one language
 
@@ -126,7 +126,7 @@ The name argument overrides any `Database` or `Initial Catalog` value in the sup
 
 Construction connects immediately. The current provider first connects to `master` to check for and, if necessary, create the named database, then initializes the application context. The account therefore needs access to `master` and the application database, plus database-creation permissions if the database is missing. Connection failures can occur before `RegisterEntities(typeof(Product))` is called.
 
-The provider requires a server value, rejects `AttachDBFilename`, and does not accept `master`, `model`, `msdb`, or `tempdb` as the application database. Database names must contain 1 to 128 characters without leading or trailing whitespace or control characters. These rules come from the [SqlDatabase implementation](../Visual%20Studio%20Project/Blueprint/Database/Sql/SqlDatabase.cs).
+The provider requires a server value, rejects `AttachDBFilename`, and does not accept `master`, `model`, `msdb`, or `tempdb` as the application database. Database names must contain 1 to 128 characters without leading or trailing whitespace or control characters. These rules come from the [SqlDatabase implementation](../../Visual%20Studio%20Project/Blueprint/Database/Sql/SqlDatabase.cs).
 
 ## Complete example from EntitiesTutorial
 
@@ -260,7 +260,7 @@ namespace BlueprintManual
 
 The constructor opens or creates MyEshopDatabase and activates it for the Entity API. Inside the using block, registration synchronizes dbo.Products and loads its cache, and `InsertProductsToDatabase()` saves the three products.
 
-![The Products table in SQL Server with the three sample iPhones, English and Greek content, prices, and stock quantities](Assets/EntitiesTutorial-Products.png)
+![The Products table in SQL Server with the three sample iPhones, English and Greek content, prices, and stock quantities](../Assets/EntitiesTutorial-Products.png)
 
 Each product occupies one row. The multilingual fields have default-language columns such as `Title` and Greek columns such as `TitleGR`; `SKU`, `Price`, and `Stock` are shared. A successful run adds three rows. Prices and stock quantities are demonstration values, and rerunning the example inserts another three rows without checking for existing SKUs.
 
@@ -299,7 +299,7 @@ Use the database for configuration, registration, and lifetime management. Creat
 
 Although `BlueprintDatabase` exposes `Create<TEntity>()`, direct use of this helper belongs to Blueprint's implementation. The former `Collection<TEntity>()` helper has been removed; queries and writes are accessed through the Entity API. Applications, demos, and tests use the Entity API. Import `Blueprint.Entities` in files using its static extensions.
 
-Entities returned by queries are independent instances without permanent tracking. Changing a property does not save it automatically; call the appropriate Entity method. See [EShop - Checkout Tutorial](Database-EShopCheckoutTutorial.md) and [Queries and CRUD](Entitites-BlueprintEntity.md#queries-and-crud).
+Entities returned by queries are independent instances without permanent tracking. Changing a property does not save it automatically; call the appropriate Entity method. See [EShop - Checkout Tutorial](Database-EShopCheckoutTutorial.md) and [Queries and CRUD](../Entities/Entitites-BlueprintEntity.md#queries-and-crud).
 
 ## Execute SQL commands
 
@@ -333,7 +333,7 @@ Disposal rejects new calls but does not cancel or wait for an independent comman
 
 Keep one active `BlueprintDatabase` for the application. Successful provider initialization activates it automatically; creating another database while one is active throws. Failed initialization does not replace the active database. Its resources must remain available while queries, writes, and background work are running. A query returned by Where still needs its original database when it is enumerated, for example by `ToList()`.
 
-At application shutdown, stop or dispose any independent `BackgroundTasksManager` instances that use the database, then dispose the database. A manager waits for its running tasks and callbacks; database disposal does not stop managers. See [Background Tasks](BackgroundTasks.md) for a nested using example that guarantees this order.
+At application shutdown, stop or dispose any independent `BackgroundTasksManager` instances that use the database, then dispose the database. A manager waits for its running tasks and callbacks; database disposal does not stop managers. See [Background Tasks](../BackgroundTasks.md) for a nested using example that guarantees this order.
 
 Use a using block to dispose any successfully constructed database even when entity registration or application work fails. Disposal can be called repeatedly. After disposal, static Entity calls fail until a new database is initialized, and operations tied to the old database reject further use.
 
@@ -362,8 +362,8 @@ Because the tutorial derives Product from `BlueprintEntityRAM`, registration pre
 | Construction fails even though the database exists | This provider still connects to `master` during its initial check; inspect the exception and the account's access. |
 | Construction succeeds but registration fails | Inspect schema compatibility and permissions; `BlueprintEntityRAM` also needs Change Tracking and snapshot isolation. |
 
-Use the SQL exception and its inner exception to identify the failing stage. General setup and persistence errors are covered in [Troubleshooting](Troubleshooting.md).
+Use the SQL exception and its inner exception to identify the failing stage. General setup and persistence errors are covered in [Troubleshooting](../Troubleshooting.md).
 
 ## Related topics
 
-[BlueprintDatabase](Database-BlueprintDatabase.md) · [Getting Started](GettingStarted.md) · [RAM Caching](Database-RAMCaching.md) · [Schema Synchronization](Database-SchemaSynchronization.md) · [User manual](README.md)
+[BlueprintDatabase](Database-BlueprintDatabase.md) · [Getting Started](../GettingStarted.md) · [RAM Caching](Database-RAMCaching.md) · [Schema Synchronization](Database-SchemaSynchronization.md) · [User manual](../README.md)

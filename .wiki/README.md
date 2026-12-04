@@ -4,7 +4,7 @@
 
 Blueprint is a backend application framework for .NET, **designed to provide a stable, consistent API across different underlying technologies**. Applications interact with Blueprint’s contracts and services, allowing infrastructure choices to evolve independently of business logic.
 
-This manual describes the consumer API available in this repository. Examples target **.NET 10 and C# 14**. Start with [Getting Started](GettingStarted.md) to add Blueprint to your project, then follow [EShop - Checkout Tutorial](Database-EShopCheckoutTutorial.md) for a complete application example.
+This manual describes the consumer API available in this repository. Examples target **.NET 10 and C# 14**. Start with [Getting Started](GettingStarted.md) to add Blueprint to your project, then follow [EShop - Checkout Tutorial](Database/Database-EShopCheckoutTutorial.md) for a complete application example.
 
 <br clear="left">
 
@@ -14,40 +14,40 @@ This manual describes the consumer API available in this repository. Examples ta
 
 ## Blueprint Entities
 
-- [BlueprintEntity](Entitites-BlueprintEntity.md) describes the entity contract, inherited properties, and shared Entity API.
-  - [BlueprintEntityDB](Entitites-BlueprintEntityDB.md) reads from and writes to SQL.
-  - [BlueprintEntityRAM](Entitites-BlueprintEntityRAM.md) serves eligible queries from RAM and uses SQL Server Change Tracking to synchronize the cache.
-- [Data Annotations](Entitites-DataAnnotations.md): configure fields, indexes, generated values, and concurrency tokens.
-  - [Relationships](Entitites-Relationships.md): define foreign keys, reference properties, inverse collections, and automatic loading.
-  - [Multilingual Entities](Entitites-MultilingualEntities.md): configure languages and read or update translations.
-- [Entity Triggers](Entitites-EntityTriggers.md) shows how to declare and install prepared triggers.
+- [BlueprintEntity](Entities/Entitites-BlueprintEntity.md) describes the entity contract, inherited properties, and shared Entity API.
+  - [BlueprintEntityDB](Entities/Entitites-BlueprintEntityDB.md) reads from and writes to SQL.
+  - [BlueprintEntityRAM](Entities/Entitites-BlueprintEntityRAM.md) serves eligible queries from RAM and uses SQL Server Change Tracking to synchronize the cache.
+- [Data Annotations](Entities/Entitites-DataAnnotations.md): configure fields, indexes, generated values, and concurrency tokens.
+  - [Relationships](Entities/Entitites-Relationships.md): define foreign keys, reference properties, inverse collections, and automatic loading.
+  - [Multilingual Entities](Entities/Entitites-MultilingualEntities.md): configure languages and read or update translations.
+- [Entity Triggers](Entities/EntityTriggers/Entitites-EntityTriggers.md) shows how to declare and install prepared triggers.
 
 ## Blueprint Database
 
-- [BlueprintDatabase](Database-BlueprintDatabase.md): understand the abstract base class, shared configuration, entity registration, and application lifetime.
-  - [SqlDatabase](Database-SqlDatabase.md): database provider for Microsoft SQL Server.
-  - [MySQL](Database-MySqlServer.md): Coming Soon.
+- [BlueprintDatabase](Database/Database-BlueprintDatabase.md): understand the abstract base class, shared configuration, entity registration, and application lifetime.
+  - [SqlDatabase](Database/Database-SqlDatabase.md): database provider for Microsoft SQL Server.
+  - [MySQL](Database/Database-MySqlServer.md): Coming Soon.
 - Entity Mapping
-  - [Schema Synchronization](Database-SchemaSynchronization.md): understand which database changes registration applies automatically.
+  - [Schema Synchronization](Database/Database-SchemaSynchronization.md): understand which database changes registration applies automatically.
 - Reading and Writing Data
-  - [Query Executors](Database-QueryExecutors.md): the shared LINQ API and per-entity DB/RAM execution, including mixed AutoInclude graphs.
-  - [Transactions](Database-Transactions.md): group writes, prepare operations, validate before commit, and handle rollback or cancellation.
-- [Lock Factory](Database-BlueprintDatabase.md#lockfactory) coordinates work across servers that share a SQL Server database.
+  - [Query Executors](Database/Database-QueryExecutors.md): the shared LINQ API and per-entity DB/RAM execution, including mixed AutoInclude graphs.
+  - [Transactions](Database/Database-Transactions.md): group writes, prepare operations, validate before commit, and handle rollback or cancellation.
+- [Lock Factory](Database/Database-BlueprintDatabase.md#lockfactory) coordinates work across servers that share a SQL Server database.
 - Caching
-  - [RAM Caching](Database-RAMCaching.md): cache selected tables and synchronize committed SQL changes.
+  - [RAM Caching](Database/Database-RAMCaching.md): cache selected tables and synchronize committed SQL changes.
 - Tutorials
-  - [EShop - Checkout Tutorial](Database-EShopCheckoutTutorial.md): create a website user, add an iPhone to the basket, and complete checkout with a transaction that saves the order, reduces stock, and clears the basket.
+  - [EShop - Checkout Tutorial](Database/Database-EShopCheckoutTutorial.md): create a website user, add an iPhone to the basket, and complete checkout with a transaction that saves the order, reduces stock, and clears the basket.
 
 ## Blueprint File System
 
-- [BlueprintFileSystem](FileSystem-BlueprintFileSystem.md) defines the shared file and directory operations and resolves public URLs.
-  - [LocalFileSystem](FileSystem-LocalFileSystem.md) stores files on disk under a configured directory.
-  - [FtpFileSystem](FileSystem-FtpFileSystem.md) stores files on an FTP server and uses one session per batch.
+- [BlueprintFileSystem](FileSystem/FileSystem-BlueprintFileSystem.md) defines the shared file and directory operations and resolves public URLs.
+  - [LocalFileSystem](FileSystem/FileSystem-LocalFileSystem.md) stores files on disk under a configured directory.
+  - [FtpFileSystem](FileSystem/FileSystem-FtpFileSystem.md) stores files on an FTP server and uses one session per batch.
 
 ## Blueprint File Storage
 
-- [FileStorage](Storage-FileStorage.md) defines how to save file bytes with a size limit and optional extension restrictions.
-  - [LocalFileStorage](Storage-LocalFileStorage.md) saves files on disk under names derived from their SHA-256 hash and timestamp, and returns their public URLs.
+- [FileStorage](Storage/Storage-FileStorage.md) defines how to save file bytes with a size limit and optional extension restrictions.
+  - [LocalFileStorage](Storage/Storage-LocalFileStorage.md) saves files on disk under names derived from their SHA-256 hash and timestamp, and returns their public URLs.
 
 ## Background Tasks
 
@@ -56,17 +56,17 @@ This manual describes the consumer API available in this repository. Examples ta
 ## Blueprint Email
 
 - **Messages**
-  - [BlueprintEmail](Email-BlueprintEmail.md) describes the sender address, recipients, subject, and body of a message.
-  - [BlueprintEmailAttachment](Email-BlueprintEmail.md#blueprintemailattachment) describes an attached file, its contents, and its MIME type.
+  - [BlueprintEmail](Email/Email-BlueprintEmail.md) describes the sender address, recipients, subject, and body of a message.
+  - [BlueprintEmailAttachment](Email/Email-BlueprintEmail.md#blueprintemailattachment) describes an attached file, its contents, and its MIME type.
 - **Senders**
-  - [BlueprintEmailSender](Email-BlueprintEmailSender.md) defines the shared methods for synchronous and asynchronous email submission.
-  - [SMTPEmailSender](Email-SMTPEmailSender.md) covers SMTP connection settings, authentication, and sending an invoice by email.
+  - [BlueprintEmailSender](Email/Email-BlueprintEmailSender.md) defines the shared methods for synchronous and asynchronous email submission.
+  - [SMTPEmailSender](Email/Email-SMTPEmailSender.md) covers SMTP connection settings, authentication, and sending an invoice by email.
 
 ## Blueprint Log
 
-- [BlueprintLog](Log-BlueprintLog.md): understand the abstract `BlueprintLog` API, log levels, results, and available or planned implementations.
-  - [SqlLog](Log-SqlLog.md): log provider for Microsoft SQL Server.
-  - [MySqlLog (Coming Soon)](Log-MySqlLog.md)
+- [BlueprintLog](Log/Log-BlueprintLog.md): understand the abstract `BlueprintLog` API, log levels, results, and available or planned implementations.
+  - [SqlLog](Log/Log-SqlLog.md): log provider for Microsoft SQL Server.
+  - [MySqlLog (Coming Soon)](Log/Log-MySqlLog.md)
 
 ## Help
 
@@ -75,7 +75,7 @@ This manual describes the consumer API available in this repository. Examples ta
 
 ## Reading the examples
 
-Use `using Blueprint.Entities;` for the static Entity API. Most examples use the [Product contract](Database-EShopCheckoutTutorial.md#define-a-contract) from the EShop checkout tutorial and assume its registration and an active `BlueprintDatabase`. A page that requires another contract shows that contract explicitly.
+Use `using Blueprint.Entities;` for the static Entity API. Most examples use the [Product contract](Database/Database-EShopCheckoutTutorial.md#define-a-contract) from the EShop checkout tutorial and assume its registration and an active `BlueprintDatabase`. A page that requires another contract shows that contract explicitly.
 
 Code blocks are independent examples unless stated otherwise. Replace sample connection strings and IDs with values for your application. All database writes should be explicit: editing a loaded object's properties does not save it automatically.
 

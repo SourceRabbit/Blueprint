@@ -46,15 +46,15 @@ Registration requires appropriate SQL permissions, including creation or alterat
 
 ## Prepared triggers
 
-Return prepared triggers from each entity's `getDatabaseTriggers()` method. Registration synchronizes tables, columns and relationships, then installs the declared triggers before loading the RAM cache. Each prepared rule installs in its own transaction. If a later rule fails, the previous active model stays available and any already committed schema and triggers can be reused on retry. See [Entity Triggers](Entitites-EntityTriggers.md).
+Return prepared triggers from each entity's `getDatabaseTriggers()` method. Registration synchronizes tables, columns and relationships, then installs the declared triggers before loading the RAM cache. Each prepared rule installs in its own transaction. If a later rule fails, the previous active model stays available and any already committed schema and triggers can be reused on retry. See [Entity Triggers](../Entities/EntityTriggers/Entitites-EntityTriggers.md).
 
-A [prepared value-history trigger](Entitites-EntityTriggers.md#prepared-value-history-trigger) starts recording on the first change after installation and preserves existing history.
+A [prepared value-history trigger](../Entities/EntityTriggers/PreparedTriggers/PreparedTrigger_MaintainValueHistory.md) starts recording on the first change after installation and preserves existing history.
 
 ## Maintained decimal values
 
 Declare a stored price with `[Precision(18, 2), DatabaseGenerated(DatabaseGeneratedOption.Computed)]` and a public abstract getter. Give a required generated column a database default for the initial insert. Return `PreparedTrigger_MaintainValue<TEntity>` from `getDatabaseTriggers()` and register the entities.
 
-The formula supports decimal literals, mapped decimal or nullable decimal properties on the entity or a direct reference, and addition, subtraction, multiplication and division. SQL Server propagates nulls and rounds the result to the scale of the destination column. Installation creates any missing row and reference triggers and fills existing values in the same transaction. See [Prepared value trigger](Entitites-EntityTriggers.md#prepared-value-trigger) for a chained calculation.
+The formula supports decimal literals, mapped decimal or nullable decimal properties on the entity or a direct reference, and addition, subtraction, multiplication and division. SQL Server propagates nulls and rounds the result to the scale of the destination column. Installation creates any missing row and reference triggers and fills existing values in the same transaction. See [Prepared value trigger](../Entities/EntityTriggers/PreparedTriggers/PreparedTrigger_MaintainValue.md) for a chained calculation.
 
 ## Generated IDs
 
@@ -62,4 +62,4 @@ Every entity has one `long` ID regardless of its language. IDs use per-table SQL
 
 ## Related topics
 
-[SQL Server](Database-SqlDatabase.md) · [Data Annotations](Entitites-DataAnnotations.md) · [RAM Caching](Database-RAMCaching.md) · [Troubleshooting](Troubleshooting.md)
+[SQL Server](Database-SqlDatabase.md) · [Data Annotations](../Entities/Entitites-DataAnnotations.md) · [RAM Caching](Database-RAMCaching.md) · [Troubleshooting](../Troubleshooting.md)

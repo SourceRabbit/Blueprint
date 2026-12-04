@@ -35,4 +35,4 @@ Both constructors require a `publicBaseURL`. Supply the absolute HTTP or HTTPS d
 
 ## Related topics
 
-[LocalFileSystem](FileSystem-LocalFileSystem.md) · [FtpFileSystem](FileSystem-FtpFileSystem.md) · [Class source](../Visual%20Studio%20Project/Blueprint/FileSystem/BlueprintFileSystem.cs) · [User manual](README.md)
+[LocalFileSystem](FileSystem-LocalFileSystem.md) · [FtpFileSystem](FileSystem-FtpFileSystem.md) · [Class source](../../Visual%20Studio%20Project/Blueprint/FileSystem/BlueprintFileSystem.cs) · [User manual](../README.md)

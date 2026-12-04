@@ -27,7 +27,7 @@ public abstract class Product : BlueprintEntityDB
 }
 ```
 
-Register the contract during startup, using the application's initialized `BlueprintDatabase`. Registration prepares the table and index. Product rows are read when a query executes. See [SQL Server setup](Database-SqlDatabase.md#register-entity-contracts).
+Register the contract during startup, using the application's initialized `BlueprintDatabase`. Registration prepares the table and index. Product rows are read when a query executes. See [SQL Server setup](../Database/Database-SqlDatabase.md#register-entity-contracts).
 
 ```csharp
 database.RegisterEntities(typeof(Product));
@@ -50,4 +50,4 @@ if (product != null)
 
 ## Related entities
 
-Suppose a DB-backed `Product` includes a `Category` derived from `BlueprintEntityRAM` through `[AutoInclude]`. Outside a transaction, Blueprint reads the product from SQL and loads the category from its RAM snapshot. A DB-backed product included by a RAM entity still comes from SQL. Inside a Blueprint transaction, both come from SQL. See the [Product and Category relationship example](Database-QueryExecutors.md#a-db-product-with-a-ram-category) and the [BlueprintEntityRAM guide](Entitites-BlueprintEntityRAM.md).
+Suppose a DB-backed `Product` includes a `Category` derived from `BlueprintEntityRAM` through `[AutoInclude]`. Outside a transaction, Blueprint reads the product from SQL and loads the category from its RAM snapshot. A DB-backed product included by a RAM entity still comes from SQL. Inside a Blueprint transaction, both come from SQL. See the [Product and Category relationship example](../Database/Database-QueryExecutors.md#a-db-product-with-a-ram-category) and the [BlueprintEntityRAM guide](Entitites-BlueprintEntityRAM.md).

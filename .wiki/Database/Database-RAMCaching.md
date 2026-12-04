@@ -85,7 +85,7 @@ SQL Server generates this `rowversion` value and changes it whenever the row is 
 
 If Server A and Server B read the same version, and Server A saves first, Server B's update with the old token fails with `DbUpdateConcurrencyException` instead of overwriting Server A's changes. This check runs against SQL Server when saving, even if the entity was originally read from RAM cache.
 
-The consumer must handle the conflict by reloading the current data and deciding how to merge or retry the intended changes, or by informing the user. Blueprint does not merge conflicting changes automatically. See [Data Annotations: Concurrency](Entitites-DataAnnotations.md#concurrency) for details, including transaction handling.
+The consumer must handle the conflict by reloading the current data and deciding how to merge or retry the intended changes, or by informing the user. Blueprint does not merge conflicting changes automatically. See [Data Annotations: Concurrency](../Entities/Entitites-DataAnnotations.md#concurrency) for details, including transaction handling.
 
 ## Queries and SQL fallback
 
@@ -98,9 +98,9 @@ int count = Product.Where(item => item.Price >= 50m).Count();
 
 Eligible queries use LINQ over an in-memory snapshot. This can differ from SQL semantics, especially case sensitivity, culture-sensitive comparisons, null handling, and database collation. Do not assume a string comparison behaves identically on cached and uncached contracts.
 
-For explicit case/accent-insensitive title search, use [Contains with CompareOptions](Entitites-BlueprintEntity.md#contains-with-case-and-accent-options), for example `item.Title.Contains(search, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace)`, with `Blueprint.Database.Queries` and `System.Globalization` imported. The overload runs directly on immutable strings in RAM, including filters used by counts, paging, and projections. SQL fallback translates that same overload to an explicit case/accent collation only after cache routing; it does not force an otherwise eligible cached query onto SQL. Existing string overloads remain unchanged. See the linked page for null rules, supported options, and linguistic-comparison limits.
+For explicit case/accent-insensitive title search, use [Contains with CompareOptions](../Entities/Entitites-BlueprintEntity.md#contains-with-case-and-accent-options), for example `item.Title.Contains(search, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace)`, with `Blueprint.Database.Queries` and `System.Globalization` imported. The overload runs directly on immutable strings in RAM, including filters used by counts, paging, and projections. SQL fallback translates that same overload to an explicit case/accent collation only after cache routing; it does not force an otherwise eligible cached query onto SQL. Existing string overloads remain unchanged. See the linked page for null rules, supported options, and linguistic-comparison limits.
 
-For `[Multilingual]` properties with `[FallbackToDefaultLanguage]`, both SQL and RAM reads use the default-language value when the selected translation is `null` or `""`. This also applies to cached filters, projections, counts, ordering, and paging. Whitespace-only translations are preserved. Cache snapshots retain the raw translations, so fallback does not change stored values or `CurrentLanguage`. See [Default-language fallback](Entitites-MultilingualEntities.md#default-language-fallback).
+For `[Multilingual]` properties with `[FallbackToDefaultLanguage]`, both SQL and RAM reads use the default-language value when the selected translation is `null` or `""`. This also applies to cached filters, projections, counts, ordering, and paging. Whitespace-only translations are preserved. Cache snapshots retain the raw translations, so fallback does not change stored values or `CurrentLanguage`. See [Default-language fallback](../Entities/Entitites-MultilingualEntities.md#default-language-fallback).
 
 Full entities with `AutoInclude` load each relationship through its target's executor. Direct automatically included reference paths can also be used in RAM filters, sorting and projections; included collection predicates can read their scalar fields. Such queries may read SQL child entities even though their root uses RAM. Queries use SQL when they require unsupported cache behavior, including relationships outside the loaded include paths, navigation after projections or inside nested collection lambdas, `EF.Functions`, unsupported entity member access, or another queryable root. Custom methods and `NotMapped` properties can also cause SQL fallback. Fallback is not a guarantee that SQL can translate the expression; simplify unsupported expressions or apply application logic after materialization.
 
@@ -192,4 +192,4 @@ Preparation and validation queries run against SQL under the transaction. Uncomm
 
 ## Related topics
 
-[SQL Server](Database-SqlDatabase.md) · [Queries and CRUD](Entitites-BlueprintEntity.md#queries-and-crud) · [Transactions](Database-Transactions.md) · [Troubleshooting](Troubleshooting.md)
+[SQL Server](Database-SqlDatabase.md) · [Queries and CRUD](../Entities/Entitites-BlueprintEntity.md#queries-and-crud) · [Transactions](Database-Transactions.md) · [Troubleshooting](../Troubleshooting.md)

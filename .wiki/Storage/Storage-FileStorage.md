@@ -16,4 +16,4 @@ Pass the location returned by `Save` to `Delete(string path)`. The method delete
 
 ## Related topics
 
-[LocalFileStorage](Storage-LocalFileStorage.md) · [Class source](../Visual%20Studio%20Project/Blueprint/Storage/Files/FileStorage.cs) · [User manual](README.md)
+[LocalFileStorage](Storage-LocalFileStorage.md) · [Class source](../../Visual%20Studio%20Project/Blueprint/Storage/Files/FileStorage.cs) · [User manual](../README.md)

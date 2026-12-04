@@ -2,9 +2,9 @@
 
 An entity is a public, non-sealed class that derives from `BlueprintEntityDB` or `BlueprintEntityRAM` in `Blueprint.Entities` and has an `[Entity]` annotation. Blueprint generates a concrete subclass when the contract is registered.
 
-This guide follows [EntitiesTutorial](../Visual%20Studio%20Project/Blueprint.Tests/Tutorial1/EntitiesTutorial.cs): create a website user, add one iPhone to the user's basket, and complete checkout. Checkout saves an order and its items, reduces product stock, and clears the purchased basket in one database transaction.
+This guide follows [EntitiesTutorial](../../Visual%20Studio%20Project/Blueprint.Tests/Tutorial1/EntitiesTutorial.cs): create a website user, add one iPhone to the user's basket, and complete checkout. Checkout saves an order and its items, reduces product stock, and clears the purchased basket in one database transaction.
 
-Before writing code, read [Contributing](Contributing.md). Use [Getting Started](GettingStarted.md) to reference Blueprint from a .NET 10 application using C# 14. Database setup and connection settings are explained in [SQL Server](Database-SqlDatabase.md).
+Before writing code, read [Contributing](../Contributing.md). Use [Getting Started](../GettingStarted.md) to reference Blueprint from a .NET 10 application using C# 14. Database setup and connection settings are explained in [SQL Server](Database-SqlDatabase.md).
 
 ## Define a contract
 
@@ -632,7 +632,7 @@ The example propagates checkout errors. Calling checkout again after a confirmed
 
 Relationships are not saved as an implicit graph. Each order, order item, product update, and basket deletion is explicitly queued. New parents must be inserted before dependent rows that reference them.
 
-Direct Entity API calls, such as the initial `WebsiteUser.Insert(user)`, save explicitly. Use the transaction factory when several changes must succeed or fail together. There is no separate consumer `SaveChanges()` step. See [Relationships](Entitites-Relationships.md) and [Transactions](Database-Transactions.md).
+Direct Entity API calls, such as the initial `WebsiteUser.Insert(user)`, save explicitly. Use the transaction factory when several changes must succeed or fail together. There is no separate consumer `SaveChanges()` step. See [Relationships](../Entities/Entitites-Relationships.md) and [Transactions](Database-Transactions.md).
 
 ## IDs
 
@@ -693,7 +693,7 @@ V1 and V2 are illustrative labels; the actual tokens are `byte[]` values. The to
 
 The token does not keep the row locked while a consumer edits an object, and Blueprint does not automatically merge conflicting edits. The consumer must handle the exception by reloading current data and deciding whether to merge changes, retry the operation, or inform the user.
 
-In checkout, the queued product update checks `Product.Version`, and the queued basket deletion checks `BasketItem.Version`. Let a failed transaction roll back; after a confirmed rollback, a new `CheckoutAsync()` call creates a new transaction and reevaluates the current basket, prices, and stock. This tutorial propagates the exception and does not retry automatically. See [Data Annotations: Concurrency](Entitites-DataAnnotations.md#concurrency).
+In checkout, the queued product update checks `Product.Version`, and the queued basket deletion checks `BasketItem.Version`. Let a failed transaction roll back; after a confirmed rollback, a new `CheckoutAsync()` call creates a new transaction and reevaluates the current basket, prices, and stock. This tutorial propagates the exception and does not retry automatically. See [Data Annotations: Concurrency](../Entities/Entitites-DataAnnotations.md#concurrency).
 
 ### Why Product needs Version: an administrator and an order
 
@@ -721,4 +721,4 @@ Keep transaction callbacks synchronous and use the queued operations. Do not sta
 
 ## Related topics
 
-[SQL Server](Database-SqlDatabase.md) · [Transactions](Database-Transactions.md) · [Relationships](Entitites-Relationships.md) · [Queries and CRUD](Entitites-BlueprintEntity.md#queries-and-crud) · [Data Annotations](Entitites-DataAnnotations.md) · [Multilingual Entities](Entitites-MultilingualEntities.md) · [RAM Caching](Database-RAMCaching.md)
+[SQL Server](Database-SqlDatabase.md) · [Transactions](Database-Transactions.md) · [Relationships](../Entities/Entitites-Relationships.md) · [Queries and CRUD](../Entities/Entitites-BlueprintEntity.md#queries-and-crud) · [Data Annotations](../Entities/Entitites-DataAnnotations.md) · [Multilingual Entities](../Entities/Entitites-MultilingualEntities.md) · [RAM Caching](Database-RAMCaching.md)

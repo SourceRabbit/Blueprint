@@ -56,4 +56,4 @@ For batch operations, pass the directory as `path` and supply individual file na
 
 ## Related topics
 
-[BlueprintFileSystem API](FileSystem-BlueprintFileSystem.md) · [LocalFileSystem](FileSystem-LocalFileSystem.md) · [Class source](../Visual%20Studio%20Project/Blueprint/FileSystem/Ftp/FtpFileSystem.cs) · [User manual](README.md)
+[BlueprintFileSystem API](FileSystem-BlueprintFileSystem.md) · [LocalFileSystem](FileSystem-LocalFileSystem.md) · [Class source](../../Visual%20Studio%20Project/Blueprint/FileSystem/Ftp/FtpFileSystem.cs) · [User manual](../README.md)

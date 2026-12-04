@@ -27,9 +27,9 @@ Select an annotation to jump to its description, example, and usage notes. The b
 | [DefaultValueSql](#defaultvaluesql) | `Blueprint.Entities.Annotations` | Uses a SQL expression as the column default. |
 | [ReadOnly](#readonly) | `System.ComponentModel` | Allows an initial value but rejects later changes when saving. |
 
-Caching is selected by deriving the entity class from `BlueprintEntityRAM`; the former `[RAMCached]` annotation has been removed. `AutoInclude` never enables caching for a `BlueprintEntityDB` class. See [AutoInclude data sources](Database-RAMCaching.md#autoinclude-data-sources).
+Caching is selected by deriving the entity class from `BlueprintEntityRAM`; the former `[RAMCached]` annotation has been removed. `AutoInclude` never enables caching for a `BlueprintEntityDB` class. See [AutoInclude data sources](../Database/Database-RAMCaching.md#autoinclude-data-sources).
 
-Blueprint does not run a general form-validation pipeline for every .NET validation attribute. Validate user input in your application; use [transaction validation](Database-Transactions.md#validate-before-commit) for checks that must succeed before database commit.
+Blueprint does not run a general form-validation pipeline for every .NET validation attribute. Validate user input in your application; use [transaction validation](../Database/Database-Transactions.md#validate-before-commit) for checks that must succeed before database commit.
 
 ## Reading the examples
 
@@ -77,7 +77,7 @@ public abstract class Product : BlueprintEntityDB
 }
 ```
 
-The example requires unique SKU values. Supply C# property names, such as `nameof(SKU)`, rather than physical column names. Pass several property names for a composite index, or apply the annotation more than once for separate indexes. Navigation and `NotMapped` properties cannot be indexed. Creating a unique index can fail if existing rows contain duplicates; see [Schema Synchronization](Database-SchemaSynchronization.md).
+The example requires unique SKU values. Supply C# property names, such as `nameof(SKU)`, rather than physical column names. Pass several property names for a composite index, or apply the annotation more than once for separate indexes. Navigation and `NotMapped` properties cannot be indexed. Creating a unique index can fail if existing rows contain duplicates; see [Schema Synchronization](../Database/Database-SchemaSynchronization.md).
 
 To index a multilingual property, select the stored translation explicitly. This declaration makes each non-null brand title unique in the configured default language (the language with an empty prefix).
 
@@ -137,7 +137,7 @@ public abstract class Product : BlueprintEntityDB
 }
 ```
 
-In this example, reading a product reads its root from SQL and its brand through the RAM executor. Each related entity chooses its own executor, including nested includes; transactions read the entire graph from SQL. `AutoInclude` requests loading, not cascading writes or caching of DB entities. Include traversal stops when a type repeats on the same path. See [Relationships](Entitites-Relationships.md#load-related-data) and [Query Executors](Database-QueryExecutors.md).
+In this example, reading a product reads its root from SQL and its brand through the RAM executor. Each related entity chooses its own executor, including nested includes; transactions read the entire graph from SQL. `AutoInclude` requests loading, not cascading writes or caching of DB entities. Include traversal stops when a type repeats on the same path. See [Relationships](Entitites-Relationships.md#load-related-data) and [Query Executors](../Database/Database-QueryExecutors.md).
 
 ## .NET and EF Core annotations
 
@@ -294,7 +294,7 @@ Use `[DefaultValue(value)]` to configure a database default for a column:
 public abstract int SortOrder { get; set; }
 ```
 
-This declares a SQL default of 10. It does not initialize `SortOrder` to 10 when `Create()` returns an object; the database default applies when an insert uses the generated default. Assign values explicitly when needed before saving. A default can also support adding a required column to an existing table; see [Schema Synchronization](Database-SchemaSynchronization.md#supported-changes).
+This declares a SQL default of 10. It does not initialize `SortOrder` to 10 when `Create()` returns an object; the database default applies when an insert uses the generated default. Assign values explicitly when needed before saving. A default can also support adding a required column to an existing table; see [Schema Synchronization](../Database/Database-SchemaSynchronization.md#supported-changes).
 
 ### DefaultValueSql
 
@@ -363,7 +363,7 @@ For multilingual properties, use an explicit `[Required]` only when **every conf
 
 Use `[FallbackToDefaultLanguage]` on a mapped `[Multilingual]` string to opt into default-language fallback for `null` and `""`. Whitespace remains unchanged. Fallback affects reads in SQL and RAM cache; writes still target the selected translation and `[Required]` continues to constrain stored values. See [Default-language fallback](Entitites-MultilingualEntities.md#default-language-fallback) for examples and query behavior.
 
-`DefaultValue` defines a database default; it is not a general initializer for an object returned by `Create()`. Assign values the application needs explicitly. See [Schema Synchronization](Database-SchemaSynchronization.md) for adding required fields to populated tables.
+`DefaultValue` defines a database default; it is not a general initializer for an object returned by `Create()`. Assign values the application needs explicitly. See [Schema Synchronization](../Database/Database-SchemaSynchronization.md) for adding required fields to populated tables.
 
 ## Read-only and computed properties
 
@@ -381,4 +381,4 @@ A static predicate delete such as `Product.Delete(item => item.ID == productID)`
 
 ## Related topics
 
-[EShop - Checkout Tutorial](Database-EShopCheckoutTutorial.md) · [Relationships](Entitites-Relationships.md) · [Schema Synchronization](Database-SchemaSynchronization.md) · [Transactions](Database-Transactions.md)
+[EShop - Checkout Tutorial](../Database/Database-EShopCheckoutTutorial.md) · [Relationships](Entitites-Relationships.md) · [Schema Synchronization](../Database/Database-SchemaSynchronization.md) · [Transactions](../Database/Database-Transactions.md)

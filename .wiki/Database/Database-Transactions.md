@@ -159,7 +159,7 @@ transaction.AddDelete(product);
 await database.TransactionFactory.ExecuteTransactionAsync(transaction);
 ```
 
-This method takes an entity, not a predicate. It requires a positive ID and fails during execution if the row is missing or its concurrency token no longer matches. Queue dependent deletes before parent deletes; related entities are not deleted implicitly. See [Concurrency](Entitites-DataAnnotations.md#concurrency).
+This method takes an entity, not a predicate. It requires a positive ID and fails during execution if the row is missing or its concurrency token no longer matches. Queue dependent deletes before parent deletes; related entities are not deleted implicitly. See [Concurrency](../Entities/Entitites-DataAnnotations.md#concurrency).
 
 ### AddDeleteRange
 
@@ -205,7 +205,7 @@ The reads in this example happen **before** execution. When reads must share the
 
 `AddInsert`, `AddUpdate`, and `AddDelete` only register operations. They retain entity references, not copies of values at registration time. Finish editing before submission and do not change those objects while execution is pending.
 
-Operations run in registration order. Each entity must come from the active registered model. Updates and deletes require a positive ID and fail if the target row is missing. Navigation graphs are not saved implicitly; add every intended write. Insert parents before children, and delete children before parents. See [Relationships](Entitites-Relationships.md#insert-a-parent-and-child-together).
+Operations run in registration order. Each entity must come from the active registered model. Updates and deletes require a positive ID and fail if the target row is missing. Navigation graphs are not saved implicitly; add every intended write. Insert parents before children, and delete children before parents. See [Relationships](../Entities/Entitites-Relationships.md#insert-a-parent-and-child-together).
 
 ## Validate before commit
 
@@ -390,4 +390,4 @@ This applies to both `BlueprintEntityDB` and `BlueprintEntityRAM`, including the
 
 ## Related topics
 
-[Queries and CRUD](Entitites-BlueprintEntity.md#queries-and-crud) · [Relationships](Entitites-Relationships.md) · [Data Annotations](Entitites-DataAnnotations.md#concurrency) · [RAM Caching](Database-RAMCaching.md)
+[Queries and CRUD](../Entities/Entitites-BlueprintEntity.md#queries-and-crud) · [Relationships](../Entities/Entitites-Relationships.md) · [Data Annotations](../Entities/Entitites-DataAnnotations.md#concurrency) · [RAM Caching](Database-RAMCaching.md)

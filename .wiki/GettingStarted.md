@@ -11,11 +11,11 @@ Install Blueprint in your .NET 10 project from NuGet or download the DLL and its
 - An accessible SQL Server instance when running database operations.
 - SQL permissions to access data and, when needed, create the database or synchronize its schema.
 
-Blueprint currently provides SQL Server support through `SqlDatabase`. See [SQL Server](Database-SqlDatabase.md) for connection settings, registration, and application lifetime.
+Blueprint currently provides SQL Server support through `SqlDatabase`. See [SQL Server](Database/Database-SqlDatabase.md) for connection settings, registration, and application lifetime.
 
-Entities are public, non-sealed classes derived from `BlueprintEntityDB` or `BlueprintEntityRAM`, with `[Entity]` on each registered class. Both persist in SQL; the RAM base also enables synchronized caching. Existing interface-based entities must be migrated and consumers rebuilt. See [entity class requirements and migration](Entitites-BlueprintEntity.md#migrating-existing-entities).
+Entities are public, non-sealed classes derived from `BlueprintEntityDB` or `BlueprintEntityRAM`, with `[Entity]` on each registered class. Both persist in SQL; the RAM base also enables synchronized caching. Existing interface-based entities must be migrated and consumers rebuilt. See [entity class requirements and migration](Entities/Entitites-BlueprintEntity.md#migrating-existing-entities).
 
-Import `Blueprint.Entities` for entity classes and their static API, and `Blueprint.Entities.Annotations` for Blueprint annotations. Consumers upgrading from the former entity namespaces must update their imports and rebuild; see [namespace migration](Entitites-BlueprintEntity.md#updating-namespace-imports).
+Import `Blueprint.Entities` for entity classes and their static API, and `Blueprint.Entities.Annotations` for Blueprint annotations. Consumers upgrading from the former entity namespaces must update their imports and rebuild; see [namespace migration](Entities/Entitites-BlueprintEntity.md#updating-namespace-imports).
 
 ## Installation
 
@@ -47,7 +47,7 @@ In Visual Studio, right-click your project, select **Manage NuGet Packages**, th
 
 ## Next steps
 
-- [SQL Server](Database-SqlDatabase.md): configure the connection, register entities, and manage application lifetime.
-- [EShop - Checkout Tutorial](Database-EShopCheckoutTutorial.md): follow a complete example from user and basket creation to transactional checkout, order persistence, and stock reduction.
-- [Transactions](Database-Transactions.md): group writes and validation with automatic commit or rollback.
+- [SQL Server](Database/Database-SqlDatabase.md): configure the connection, register entities, and manage application lifetime.
+- [EShop - Checkout Tutorial](Database/Database-EShopCheckoutTutorial.md): follow a complete example from user and basket creation to transactional checkout, order persistence, and stock reduction.
+- [Transactions](Database/Database-Transactions.md): group writes and validation with automatic commit or rollback.
 - [Troubleshooting](Troubleshooting.md): resolve common setup, mapping, and persistence errors.

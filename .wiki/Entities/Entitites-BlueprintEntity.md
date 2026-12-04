@@ -69,7 +69,7 @@ Entity class inheritance does not introduce SQL inheritance tables or discrimina
 
 ## Register and create an instance
 
-Initialize the database as described in [SQL Server](Database-SqlDatabase.md). Inside its lifetime, register the contract before using its Entity API. The following statements assume an active `database` and run where `CatalogItem` is in scope, with `Blueprint.Entities` imported:
+Initialize the database as described in [SQL Server](../Database/Database-SqlDatabase.md). Inside its lifetime, register the contract before using its Entity API. The following statements assume an active `database` and run where `CatalogItem` is in scope, with `Blueprint.Entities` imported:
 
 ```csharp
 database.RegisterEntities(typeof(CatalogItem));
@@ -84,7 +84,7 @@ Registration synchronizes the entity's schema and prepares any configured cache.
 
 Calls such as `CatalogItem.Create()`, `CatalogItem.Where(...)`, and `CatalogItem.Insert(...)` are supplied by `BlueprintEntityQueries` through the `Blueprint.Entities` namespace. They use the active database and require the entity contract to be registered.
 
-Changing a loaded object's properties does not save it automatically. Use `Update(...)` or a transaction to persist changes. See [Queries and CRUD](#queries-and-crud) and [Transactions](Database-Transactions.md) for reads and writes.
+Changing a loaded object's properties does not save it automatically. Use `Update(...)` or a transaction to persist changes. See [Queries and CRUD](#queries-and-crud) and [Transactions](../Database/Database-Transactions.md) for reads and writes.
 
 ## JSON serialization
 
@@ -184,7 +184,7 @@ These methods execute the composed query through the entity's executor, subject 
 
 ### Create and write entities
 
-`Create` only creates an object. `Insert`, `Update`, and `Delete` execute writes in SQL for both DB and RAM entities; RAM entities retain their [cache synchronization](Database-RAMCaching.md#refresh-interval-and-consistency) behavior.
+`Create` only creates an object. `Insert`, `Update`, and `Delete` execute writes in SQL for both DB and RAM entities; RAM entities retain their [cache synchronization](../Database/Database-RAMCaching.md#refresh-interval-and-consistency) behavior.
 
 | Method | Available through | Purpose |
 | --- | --- | --- |
@@ -206,13 +206,13 @@ See also [language selection](#query-a-language), [transactions](#group-multiple
 
 ## Queries and CRUD
 
-Use the static Entity API on registered contracts for reads and writes. Import `Blueprint.Entities` and `System.Linq`; initialize the database and register the contracts as shown in the [complete checkout example](Database-EShopCheckoutTutorial.md#complete-example-in-main).
+Use the static Entity API on registered contracts for reads and writes. Import `Blueprint.Entities` and `System.Linq`; initialize the database and register the contracts as shown in the [complete checkout example](../Database/Database-EShopCheckoutTutorial.md#complete-example-in-main).
 
 The Entity API keeps the same signatures for reads and writes. The former `Collection<TEntity>` type and `database.Collection<TEntity>()` helpers have been removed. Use the Entity API for these operations, and import `Blueprint.Database.Queries` for `TextSearch` extensions.
 
-Examples use the [Product contract](Database-EShopCheckoutTutorial.md#define-a-contract). `productID` represents an existing product ID supplied by your application. Run each write example independently and use unique SKUs when inserting again.
+Examples use the [Product contract](../Database/Database-EShopCheckoutTutorial.md#define-a-contract). `productID` represents an existing product ID supplied by your application. Run each write example independently and use unique SKUs when inserting again.
 
-Both DB and RAM entity classes use this same LINQ syntax. Blueprint selects `QueryExecutor_Database` for `BlueprintEntityDB` and `QueryExecutor_RAM` for `BlueprintEntityRAM`. Every `AutoInclude` target selects its own executor independently of its parent, so results can contain both SQL and RAM entities. See [Query Executors](Database-QueryExecutors.md) for a release-year/price example and mixed-source behavior.
+Both DB and RAM entity classes use this same LINQ syntax. Blueprint selects `QueryExecutor_Database` for `BlueprintEntityDB` and `QueryExecutor_RAM` for `BlueprintEntityRAM`. Every `AutoInclude` target selects its own executor independently of its parent, so results can contain both SQL and RAM entities. See [Query Executors](../Database/Database-QueryExecutors.md) for a release-year/price example and mixed-source behavior.
 
 ### Filter, order, and page
 
@@ -383,7 +383,7 @@ The case and accent columns below describe the SQL Server collations. RAM uses .
 - .NET linguistic comparisons and SQL Server collations are separate implementations and can differ, including the Greek `IgnoreNonSpace` case above. Unicode equivalences and sorting-version changes can also affect matching. This is a linguistic search API, not an ordinal identity comparison.
 - Explicit collation and arbitrary substring searches do not guarantee index seeks. This feature preserves the existing query routing and cache filtering before result copies; it does not introduce a full-text index.
 
-See [RAM Caching](Database-RAMCaching.md#queries-and-sql-fallback), [.NET CompareOptions](https://learn.microsoft.com/en-us/dotnet/api/system.globalization.compareoptions), and [EF Core collations](https://learn.microsoft.com/en-us/ef/core/miscellaneous/collations-and-case-sensitivity).
+See [RAM Caching](../Database/Database-RAMCaching.md#queries-and-sql-fallback), [.NET CompareOptions](https://learn.microsoft.com/en-us/dotnet/api/system.globalization.compareoptions), and [EF Core collations](https://learn.microsoft.com/en-us/ef/core/miscellaneous/collations-and-case-sensitivity).
 
 ### StartsWith with case and accent options
 
@@ -541,13 +541,13 @@ Delete uses the supplied predicate and can affect multiple rows. The static meth
 
 ### Group multiple writes
 
-Separate direct CRUD calls are not one shared atomic transaction. Use [TransactionFactory](Database-Transactions.md) when inserts, updates, deletes, and business checks must all succeed together. There is no public consumer `SaveChanges()` step: direct CRUD saves explicitly, and `ExecuteTransactionAsync` handles transaction commit or rollback.
+Separate direct CRUD calls are not one shared atomic transaction. Use [TransactionFactory](../Database/Database-Transactions.md) when inserts, updates, deletes, and business checks must all succeed together. There is no public consumer `SaveChanges()` step: direct CRUD saves explicitly, and `ExecuteTransactionAsync` handles transaction commit or rollback.
 
 ### Query limits and cached entities
 
 SQL queries must be translatable by the provider. Arbitrary C# methods and `NotMapped` getters do not automatically become SQL. Materialize a suitably filtered set before applying application-only logic.
 
-For `BlueprintEntityRAM` contracts, eligible queries execute against in-memory snapshots; others use SQL. In-memory string comparisons can differ from the database collation. Returned entities remain independent objects. See [RAM Caching](Database-RAMCaching.md) for query routing and paging behavior.
+For `BlueprintEntityRAM` contracts, eligible queries execute against in-memory snapshots; others use SQL. In-memory string comparisons can differ from the database collation. Returned entities remain independent objects. See [RAM Caching](../Database/Database-RAMCaching.md) for query routing and paging behavior.
 
 ## Migrating existing entities
 
@@ -573,4 +573,4 @@ The Entity API calls stay the same. With unchanged names and mappings, this migr
 
 ## Related topics
 
-[SQL Server](Database-SqlDatabase.md) · [Data Annotations](Entitites-DataAnnotations.md) · [Relationships](Entitites-Relationships.md) · [Multilingual Entities](Entitites-MultilingualEntities.md) · [EShop - Checkout Tutorial](Database-EShopCheckoutTutorial.md) · [User manual](README.md) · [Transactions](Database-Transactions.md) · [RAM Caching](Database-RAMCaching.md)
+[SQL Server](../Database/Database-SqlDatabase.md) · [Data Annotations](Entitites-DataAnnotations.md) · [Relationships](Entitites-Relationships.md) · [Multilingual Entities](Entitites-MultilingualEntities.md) · [EShop - Checkout Tutorial](../Database/Database-EShopCheckoutTutorial.md) · [User manual](../README.md) · [Transactions](../Database/Database-Transactions.md) · [RAM Caching](../Database/Database-RAMCaching.md)

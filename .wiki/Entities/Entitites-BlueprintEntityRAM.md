@@ -37,7 +37,7 @@ With `System.Linq` and `System.Collections.Generic` imported, this query reads t
 List<Category> categories = Category.Where(item => item.Title != null).OrderBy(item => item.Title).ThenBy(item => item.ID).Take(20).ToList();
 ```
 
-Queries that need SQL-specific operations, such as `EF.Functions.Like`, go to SQL Server. A relationship loaded through `[AutoInclude]` uses the related entity's own read source. Inside a Blueprint transaction the entire query, including related entities, reads from SQL so it can see the transaction's uncommitted writes. See [query support and SQL fallback](Database-RAMCaching.md#queries-and-sql-fallback).
+Queries that need SQL-specific operations, such as `EF.Functions.Like`, go to SQL Server. A relationship loaded through `[AutoInclude]` uses the related entity's own read source. Inside a Blueprint transaction the entire query, including related entities, reads from SQL so it can see the transaction's uncommitted writes. See [query support and SQL fallback](../Database/Database-RAMCaching.md#queries-and-sql-fallback).
 
 ## Write and refresh
 
@@ -56,4 +56,4 @@ if (category != null)
 
 ## Cache configuration
 
-`database.RAMCacheRefreshInterval` controls how often each application instance checks for changes. The default is one second. A refresh can take longer if SQL Server is busy or a query is blocked. See [SQL Server requirements and permissions](Database-RAMCaching.md#sql-server-requirements), [running on multiple servers](Database-RAMCaching.md#running-on-multiple-servers), and [refresh failures](Database-RAMCaching.md#refresh-failures-and-lifecycle).
+`database.RAMCacheRefreshInterval` controls how often each application instance checks for changes. The default is one second. A refresh can take longer if SQL Server is busy or a query is blocked. See [SQL Server requirements and permissions](../Database/Database-RAMCaching.md#sql-server-requirements), [running on multiple servers](../Database/Database-RAMCaching.md#running-on-multiple-servers), and [refresh failures](../Database/Database-RAMCaching.md#refresh-failures-and-lifecycle).
