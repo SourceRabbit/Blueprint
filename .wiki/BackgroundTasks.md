@@ -1,10 +1,10 @@
 # Background Tasks
 
-Blueprint can run named background tasks on interval or daily schedules. `BackgroundTasksManager` is independent of the database: create it directly, call `Start()`, and call `Stop()` or `Dispose()` when the application finishes. Tasks that use the Entity API still require an active database with their contracts registered.
+Blueprint can run named background tasks on interval or daily schedules. `BlueprintBackgroundTaskManager` is independent of the database: create it directly, call `Start()`, and call `Stop()` or `Dispose()` when the application finishes. Tasks that use the Entity API still require an active database with their contracts registered.
 
 ## Define a task
 
-Create a subclass of `BackgroundTask` and implement the synchronous `Run()` method. This example uses the [Product contract](Database/Database-EShopCheckoutTutorial.md#define-a-contract) from the EShop checkout tutorial:
+Create a subclass of `BlueprintBackgroundTask` and implement the synchronous `Run()` method. This example uses the [Product contract](Database/Database-EShopCheckoutTutorial.md#define-a-contract) from the EShop checkout tutorial:
 
 ```csharp
 using Blueprint.BackgroundTasks;
@@ -16,7 +16,7 @@ using System.Linq;
 namespace BlueprintManual
 {
     /// <summary>Periodically reports the number of products in the catalog.</summary>
-    public sealed class ReportProducts : BackgroundTask
+    public sealed class ReportProducts : BlueprintBackgroundTask
     {
         /// <summary>Configures a catalog report every five minutes.</summary>
         public ReportProducts() : base("Catalog report", "Reports the number of stored products.", new IntervalSchedule(TimeSpan.FromMinutes(5)))
@@ -40,7 +40,7 @@ Register entities before running a task that accesses them. Keep the manager ins
 using (BlueprintDatabase database = new SqlDatabase("MyEshopDatabase", sqlServerConnectionString, languages))
 {
     database.RegisterEntities(typeof(Product));
-    using (BackgroundTasksManager manager = new BackgroundTasksManager())
+    using (BlueprintBackgroundTaskManager manager = new BlueprintBackgroundTaskManager())
     {
         manager.TaskFailed += (failedTask, exception) =>
         {
@@ -77,14 +77,26 @@ For a local time zone, pass the appropriate `TimeZoneInfo` for your deployment. 
 
 Scheduling is checked periodically, so execution is not an exact-time or real-time guarantee. Scheduled work is in-process and requires the application to be running; registrations are not a durable job queue.
 
-For a custom schedule, extend `BackgroundTaskSchedule` and override `CalculateNextRunTime(DateTimeOffset after, DateTimeOffset activatedAt)`. Return a time strictly after `after`, or null if there is no next execution. An invalid next time is rejected.
+Pass `runOnRegistration: true` to the task's base constructor to make its first execution due as soon as the task is registered. Both `IntervalSchedule` and `DailySchedule` support this setting.
+
+```csharp
+/// <summary>Schedules the catalog report on registration and every four hours after registration.</summary>
+public ReportProducts()
+    : base("Catalog report", "Reports the number of stored products.", new IntervalSchedule(TimeSpan.FromHours(4)), runOnRegistration: true)
+{
+}
+```
+
+The timer picks up the first execution on its next check. An interval keeps its cadence from registration, and a daily schedule keeps its configured local times. The three-argument constructor starts with the normal schedule.
+
+Concrete schedules are implemented in the Blueprint assembly because `BlueprintBackgroundTaskSchedule` defines an internal abstract registration hook. Regular calculations return a time strictly after `after`, or null when the schedule has no later execution.
 
 ## Inspect and control tasks
 
 ```csharp
 using Blueprint.BackgroundTasks;
 
-BackgroundTask registeredTask = manager.getTask("Catalog report");
+BlueprintBackgroundTask registeredTask = manager.getTask("Catalog report");
 bool accepted = manager.RunTaskNow(registeredTask.Name);
 Console.WriteLine($"Accepted: {accepted}; status: {registeredTask.Status}");
 ```
@@ -95,7 +107,7 @@ Console.WriteLine($"Accepted: {accepted}; status: {registeredTask.Status}");
 - `Tasks` returns a read-only snapshot of registered tasks.
 - `getTask(name)` returns the registered instance; an unknown name throws.
 - `RunTaskNow(name)` requests a background execution without moving its regular schedule. True means the request was accepted, not that the task completed successfully. False means it is already running or being removed.
-- `Status` is `Idle` or `Running`. After success or failure it returns to `Idle`; use `TaskFailed` to observe failures.
+- The `Status` property uses `EBlueprintBackgroundTaskStatus.Idle` and `EBlueprintBackgroundTaskStatus.Running`. After an execution completes or fails, the task returns to `Idle`. Use `TaskFailed` to observe failures.
 - `UnregisterTask(name)` prevents new executions, waits for an active execution, and removes the task.
 
 For example, from application shutdown or configuration code outside a task:

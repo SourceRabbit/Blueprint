@@ -6,12 +6,12 @@ using Blueprint.BackgroundTasks.Schedule;
 namespace Blueprint.BackgroundTasks
 {
     /// <summary>Independently schedules and runs tasks without overlapping executions of the same task.</summary>
-    public sealed class BackgroundTasksManager : IDisposable
+    public sealed class BlueprintBackgroundTaskManager : IDisposable
     {
         private const int POLLING_INTERVAL_MILLISECONDS = 1000;
-        private static readonly AsyncLocal<bool> fIsExecutingCallback = new();
-        private readonly object fSyncRoot = new();
-        private readonly Dictionary<string, TaskRegistration> fTasks = new(StringComparer.Ordinal);
+        private static readonly AsyncLocal<bool> fIsExecutingCallback = new AsyncLocal<bool>();
+        private readonly object fSyncRoot = new object();
+        private readonly Dictionary<string, TaskRegistration> fTasks = new Dictionary<string, TaskRegistration>(StringComparer.Ordinal);
         private readonly TimeProvider fTimeProvider;
         private readonly ITimer fTimer;
         private bool fIsStarted;
@@ -21,7 +21,7 @@ namespace Blueprint.BackgroundTasks
 
         /// <summary>Creates an independent manager. Call Start before registering or running tasks.</summary>
         /// <param name="timeProvider">An optional time source for isolated tests.</param>
-        public BackgroundTasksManager(TimeProvider? timeProvider = null)
+        public BlueprintBackgroundTaskManager(TimeProvider? timeProvider = null)
         {
             fTimeProvider = timeProvider ?? TimeProvider.System;
             fTimer = fTimeProvider.CreateTimer(CheckSchedules, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
@@ -29,39 +29,27 @@ namespace Blueprint.BackgroundTasks
 
         /// <summary>Reports a task or scheduling failure with the corresponding task and exception.</summary>
         /// <remarks>Subscribers are called outside locks. Their exceptions are isolated so that other subscribers are still notified.</remarks>
-        public event Action<BackgroundTask, Exception>? TaskFailed;
-
-        /// <summary>A snapshot of registered tasks whose collection cannot be modified externally.</summary>
-        public IReadOnlyList<BackgroundTask> Tasks
-        {
-            get
-            {
-                lock (fSyncRoot)
-                {
-                    return Array.AsReadOnly(fTasks.Values.Select(registration => registration.fTask).ToArray());
-                }
-            }
-        }
+        public event Action<BlueprintBackgroundTask, Exception>? TaskFailed;
 
         /// <summary>Registers a task and calculates its first execution from the registration time.</summary>
         /// <param name="task">The task, with a unique case-sensitive name.</param>
         /// <exception cref="ArgumentNullException">No task was provided.</exception>
         /// <exception cref="InvalidOperationException">The registration is duplicated, the schedule is invalid, or the manager is not accepting changes.</exception>
         /// <exception cref="ObjectDisposedException">The manager has been shut down.</exception>
-        public void RegisterTask(BackgroundTask task)
+        public void RegisterTask(BlueprintBackgroundTask task)
         {
             ArgumentNullException.ThrowIfNull(task);
             lock (fSyncRoot)
             {
                 ValidateAvailable();
-                if (fTasks.ContainsKey(task.Name) || fTasks.Values.Any(registration => ReferenceEquals(registration.fTask, task)))
+                if (fTasks.ContainsKey(task.Name))
                 {
                     throw new InvalidOperationException($"Background service '{task.Name}' or its instance is already registered.");
                 }
 
-                var now = fTimeProvider.GetUtcNow();
-                var schedule = task.Schedule;
-                var nextRunAt = CalculateNextRun(schedule, now, now);
+                DateTimeOffset now = fTimeProvider.GetUtcNow();
+                BlueprintBackgroundTaskSchedule schedule = task.Schedule;
+                DateTimeOffset? nextRunAt = CalculateNextRun(schedule, now, now, isRegistration: true);
                 fTasks.Add(task.Name, new TaskRegistration(task, schedule, now, nextRunAt));
             }
         }
@@ -90,7 +78,7 @@ namespace Blueprint.BackgroundTasks
             executionTask.GetAwaiter().GetResult();
             lock (fSyncRoot)
             {
-                if (fTasks.TryGetValue(name, out var current) && ReferenceEquals(current, registration))
+                if (fTasks.TryGetValue(name, out TaskRegistration? current) && ReferenceEquals(current, registration))
                 {
                     fTasks.Remove(name);
                 }
@@ -104,7 +92,7 @@ namespace Blueprint.BackgroundTasks
         /// <exception cref="ArgumentNullException">No name was provided.</exception>
         /// <exception cref="KeyNotFoundException">No task exists with this name.</exception>
         /// <exception cref="ObjectDisposedException">The manager has been shut down.</exception>
-        public BackgroundTask getTask(string name)
+        public BlueprintBackgroundTask getTask(string name)
         {
             lock (fSyncRoot)
             {
@@ -197,11 +185,11 @@ namespace Blueprint.BackgroundTasks
                 fActiveChecks++;
             }
 
-            var previousContext = fIsExecutingCallback.Value;
+            bool previousContext = fIsExecutingCallback.Value;
             fIsExecutingCallback.Value = true;
             try
             {
-                var failures = new List<(BackgroundTask Task, Exception Exception)>();
+                List<(BlueprintBackgroundTask Task, Exception Exception)> failures = new List<(BlueprintBackgroundTask Task, Exception Exception)>();
                 lock (fSyncRoot)
                 {
                     if (!fIsStarted)
@@ -209,8 +197,8 @@ namespace Blueprint.BackgroundTasks
                         return;
                     }
 
-                    var now = fTimeProvider.GetUtcNow();
-                    foreach (var registration in fTasks.Values.ToArray())
+                    DateTimeOffset now = fTimeProvider.GetUtcNow();
+                    foreach (TaskRegistration registration in fTasks.Values.ToArray())
                     {
                         if (registration.fIsRemoving)
                         {
@@ -219,7 +207,8 @@ namespace Blueprint.BackgroundTasks
 
                         try
                         {
-                            var schedule = registration.fTask.Schedule;
+                            bool pendingRegistrationRun = registration.fNextRunAt == registration.fActivatedAt;
+                            BlueprintBackgroundTaskSchedule schedule = registration.fTask.Schedule;
                             if (!ReferenceEquals(schedule, registration.fSchedule))
                             {
                                 registration.fSchedule = schedule;
@@ -230,7 +219,10 @@ namespace Blueprint.BackgroundTasks
                             if (registration.fNeedsReschedule)
                             {
                                 registration.fNeedsReschedule = false;
-                                registration.fNextRunAt = CalculateNextRun(schedule, now, registration.fActivatedAt);
+                                if (!pendingRegistrationRun)
+                                {
+                                    registration.fNextRunAt = CalculateNextRun(schedule, now, registration.fActivatedAt);
+                                }
                             }
 
                             if (registration.fNextRunAt.HasValue && registration.fNextRunAt.Value <= now)
@@ -247,9 +239,9 @@ namespace Blueprint.BackgroundTasks
                     }
                 }
 
-                foreach (var failure in failures)
+                foreach ((BlueprintBackgroundTask task, Exception exception) in failures)
                 {
-                    NotifyFailure(failure.Task, failure.Exception);
+                    NotifyFailure(task, exception);
                 }
             }
             finally
@@ -273,17 +265,20 @@ namespace Blueprint.BackgroundTasks
                 return false;
             }
 
-            var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             registration.fExecutionTask = completion.Task;
-            registration.fTask.Status = EBackgroundTaskStatus.Running;
+            registration.fTask.Status = EBlueprintBackgroundTaskStatus.Running;
             try
             {
-                _ = Task.Run(() => ExecuteTask(registration.fTask, completion));
+                _ = Task.Run(delegate
+                {
+                    ExecuteTask(registration.fTask, completion);
+                });
                 return true;
             }
             catch
             {
-                registration.fTask.Status = EBackgroundTaskStatus.Idle;
+                registration.fTask.Status = EBlueprintBackgroundTaskStatus.Idle;
                 completion.SetResult();
                 throw;
             }
@@ -292,9 +287,9 @@ namespace Blueprint.BackgroundTasks
         /// <summary>Runs the task and failure notification outside locks, always resetting its status.</summary>
         /// <param name="task">The task to execute.</param>
         /// <param name="completion">The completion signal awaited by removal and shutdown.</param>
-        private void ExecuteTask(BackgroundTask task, TaskCompletionSource completion)
+        private void ExecuteTask(BlueprintBackgroundTask task, TaskCompletionSource completion)
         {
-            var previousContext = fIsExecutingCallback.Value;
+            bool previousContext = fIsExecutingCallback.Value;
             fIsExecutingCallback.Value = true;
             try
             {
@@ -309,7 +304,7 @@ namespace Blueprint.BackgroundTasks
                 fIsExecutingCallback.Value = previousContext;
                 lock (fSyncRoot)
                 {
-                    task.Status = EBackgroundTaskStatus.Idle;
+                    task.Status = EBlueprintBackgroundTaskStatus.Idle;
                     completion.SetResult();
                 }
             }
@@ -318,15 +313,15 @@ namespace Blueprint.BackgroundTasks
         /// <summary>Notifies each subscriber independently so that one handler's failure does not affect other tasks.</summary>
         /// <param name="task">The task that failed.</param>
         /// <param name="exception">The execution or scheduling error.</param>
-        private void NotifyFailure(BackgroundTask task, Exception exception)
+        private void NotifyFailure(BlueprintBackgroundTask task, Exception exception)
         {
-            var handlers = TaskFailed;
+            Action<BlueprintBackgroundTask, Exception>? handlers = TaskFailed;
             if (handlers == null)
             {
                 return;
             }
 
-            foreach (Action<BackgroundTask, Exception> handler in handlers.GetInvocationList())
+            foreach (Action<BlueprintBackgroundTask, Exception> handler in handlers.GetInvocationList())
             {
                 try
                 {
@@ -366,9 +361,11 @@ namespace Blueprint.BackgroundTasks
                     Monitor.Wait(fSyncRoot);
                 }
 
-                executions = fTasks.Values.Select(registration => registration.fExecutionTask).ToArray();
-                foreach (var registration in fTasks.Values)
+                executions = new Task[fTasks.Count];
+                int index = 0;
+                foreach (TaskRegistration registration in fTasks.Values)
                 {
+                    executions[index++] = registration.fExecutionTask;
                     registration.fNeedsReschedule = true;
                 }
             }
@@ -404,7 +401,9 @@ namespace Blueprint.BackgroundTasks
         private TaskRegistration FindTask(string name)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(name);
-            return fTasks.TryGetValue(name, out var registration) ? registration : throw new KeyNotFoundException($"Background service '{name}' is not registered.");
+            return fTasks.TryGetValue(name, out TaskRegistration? registration)
+                ? registration
+                : throw new KeyNotFoundException($"Background service '{name}' is not registered.");
         }
 
         /// <summary>Verifies that the manager accepts registrations and new work.</summary>
@@ -419,25 +418,21 @@ namespace Blueprint.BackgroundTasks
             }
         }
 
-        /// <summary>Calculates and validates an execution time strictly in the future.</summary>
+        /// <summary>Calculates the schedule's due time within the callback context.</summary>
         /// <param name="schedule">The active schedule.</param>
         /// <param name="after">The current time.</param>
         /// <param name="activatedAt">The interval's starting point.</param>
+        /// <param name="isRegistration">Whether this is the registration calculation.</param>
         /// <returns>The next execution time in UTC, or null.</returns>
         /// <exception cref="InvalidOperationException">The schedule returns a time that is not in the future.</exception>
-        private static DateTimeOffset? CalculateNextRun(BackgroundTaskSchedule schedule, DateTimeOffset after, DateTimeOffset activatedAt)
+        private static DateTimeOffset? CalculateNextRun(BlueprintBackgroundTaskSchedule schedule, DateTimeOffset after, DateTimeOffset activatedAt,
+            bool isRegistration = false)
         {
-            var previousContext = fIsExecutingCallback.Value;
+            bool previousContext = fIsExecutingCallback.Value;
             fIsExecutingCallback.Value = true;
             try
             {
-                var nextRunAt = schedule.CalculateNextRunTime(after, activatedAt);
-                if (nextRunAt.HasValue && nextRunAt.Value <= after)
-                {
-                    throw new InvalidOperationException("A background service schedule must return a future execution time.");
-                }
-
-                return nextRunAt?.ToUniversalTime();
+                return schedule.CalculateScheduledRunTime(after, activatedAt, isRegistration);
             }
             finally
             {
@@ -445,11 +440,30 @@ namespace Blueprint.BackgroundTasks
             }
         }
 
+        /// <summary>A snapshot of registered tasks whose collection cannot be modified externally.</summary>
+        public IReadOnlyList<BlueprintBackgroundTask> Tasks
+        {
+            get
+            {
+                lock (fSyncRoot)
+                {
+                    BlueprintBackgroundTask[] tasks = new BlueprintBackgroundTask[fTasks.Count];
+                    int index = 0;
+                    foreach (TaskRegistration registration in fTasks.Values)
+                    {
+                        tasks[index++] = registration.fTask;
+                    }
+
+                    return Array.AsReadOnly(tasks);
+                }
+            }
+        }
+
         /// <summary>Keeps scheduling state and active work exclusively within the manager.</summary>
         private sealed class TaskRegistration
         {
-            public readonly BackgroundTask fTask;
-            public BackgroundTaskSchedule fSchedule;
+            public readonly BlueprintBackgroundTask fTask;
+            public BlueprintBackgroundTaskSchedule fSchedule;
             public DateTimeOffset fActivatedAt;
             public DateTimeOffset? fNextRunAt;
             public Task fExecutionTask = Task.CompletedTask;
@@ -461,7 +475,7 @@ namespace Blueprint.BackgroundTasks
             /// <param name="schedule">The registration's schedule.</param>
             /// <param name="activatedAt">The schedule's starting point.</param>
             /// <param name="nextRunAt">The first execution time in UTC, or null.</param>
-            public TaskRegistration(BackgroundTask task, BackgroundTaskSchedule schedule, DateTimeOffset activatedAt, DateTimeOffset? nextRunAt)
+            public TaskRegistration(BlueprintBackgroundTask task, BlueprintBackgroundTaskSchedule schedule, DateTimeOffset activatedAt, DateTimeOffset? nextRunAt)
             {
                 fTask = task;
                 fSchedule = schedule;

@@ -4,7 +4,7 @@
 namespace Blueprint.BackgroundTasks
 {
     /// <summary>The current execution status of a background task.</summary>
-    public enum EBackgroundTaskStatus
+    public enum EBlueprintBackgroundTaskStatus
     {
         /// <summary>The task is not running.</summary>
         Idle,

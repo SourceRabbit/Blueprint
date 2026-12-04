@@ -333,7 +333,7 @@ Disposal rejects new calls but does not cancel or wait for an independent comman
 
 Keep one active `BlueprintDatabase` for the application. Successful provider initialization activates it automatically; creating another database while one is active throws. Failed initialization does not replace the active database. Its resources must remain available while queries, writes, and background work are running. A query returned by Where still needs its original database when it is enumerated, for example by `ToList()`.
 
-At application shutdown, stop or dispose any independent `BackgroundTasksManager` instances that use the database, then dispose the database. A manager waits for its running tasks and callbacks; database disposal does not stop managers. See [Background Tasks](../BackgroundTasks.md) for a nested using example that guarantees this order.
+At application shutdown, stop or dispose any independent `BlueprintBackgroundTaskManager` instances that use the database, then dispose the database. A manager waits for its running tasks and callbacks; database disposal does not stop managers. See [Background Tasks](../BackgroundTasks.md) for a nested using example that guarantees this order.
 
 Use a using block to dispose any successfully constructed database even when entity registration or application work fails. Disposal can be called repeatedly. After disposal, static Entity calls fail until a new database is initialized, and operations tied to the old database reject further use.
 

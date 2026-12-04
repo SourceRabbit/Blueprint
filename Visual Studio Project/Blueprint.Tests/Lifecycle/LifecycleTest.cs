@@ -40,6 +40,7 @@ namespace Blueprint.Tests.Lifecycle
             CheckDatabaseDisposal();
             CheckCacheCallbacks();
             CheckBackgroundManager();
+            CheckBackgroundTaskRegistration();
             if (fUseSql)
             {
                 CheckSqlEntityCalls();
@@ -78,7 +79,7 @@ namespace Blueprint.Tests.Lifecycle
                 Assert(LifecycleRecord.Create().CurrentLanguage == 7, "Rejected activation must preserve the original database.");
                 database.RegisterEntities(typeof(LifecycleRecord));
                 Assert(LifecycleRecord.Create().CurrentLanguage == 7, "Repeated registration must preserve activation.");
-                using (BackgroundTasksManager manager = new BackgroundTasksManager())
+                using (BlueprintBackgroundTaskManager manager = new BlueprintBackgroundTaskManager())
                 {
                     manager.Start();
                     manager.Stop();
@@ -340,7 +341,7 @@ namespace Blueprint.Tests.Lifecycle
         private void CheckBackgroundManager()
         {
             int executions = 0;
-            using (BackgroundTasksManager manager = new BackgroundTasksManager())
+            using (BlueprintBackgroundTaskManager manager = new BlueprintBackgroundTaskManager())
             {
                 CallbackTask task = new CallbackTask(() => Interlocked.Increment(ref executions));
                 AssertThrows<InvalidOperationException>(() => manager.RegisterTask(task), "A manager must start before accepting tasks.");
@@ -359,7 +360,7 @@ namespace Blueprint.Tests.Lifecycle
                 AssertThrows<ObjectDisposedException>(() => manager.Start(), "A stopped manager must not restart.");
             }
 
-            using (BackgroundTasksManager manager = new BackgroundTasksManager())
+            using (BlueprintBackgroundTaskManager manager = new BlueprintBackgroundTaskManager())
             {
                 Exception? failure = null;
                 manager.TaskFailed += (task, exception) => failure = exception;
@@ -373,7 +374,7 @@ namespace Blueprint.Tests.Lifecycle
             using (ManualResetEventSlim entered = new ManualResetEventSlim())
             using (ManualResetEventSlim release = new ManualResetEventSlim())
             using (ManualResetEventSlim disposalStarted = new ManualResetEventSlim())
-            using (BackgroundTasksManager manager = new BackgroundTasksManager())
+            using (BlueprintBackgroundTaskManager manager = new BlueprintBackgroundTaskManager())
             {
                 manager.Start();
                 manager.RegisterTask(new CallbackTask(() =>
@@ -402,6 +403,42 @@ namespace Blueprint.Tests.Lifecycle
                     release.Set();
                     Assert(disposal == null || disposal.Wait(TimeSpan.FromSeconds(5)), "Disposal must finish after its task completes.");
                 }
+            }
+        }
+
+        /// <summary>Ελέγχει ότι η εκτέλεση κατά την καταχώριση χρησιμοποιεί το κανονικό χρονοδιάγραμμα.</summary>
+        /// <exception cref="InvalidOperationException">Αποτυγχάνει έλεγχος του χρονοδιαγράμματος.</exception>
+        private void CheckBackgroundTaskRegistration()
+        {
+            PollingTimeProvider clock = new PollingTimeProvider(new DateTimeOffset(2026, 12, 4, 10, 0, 0, TimeSpan.Zero));
+            using (BlueprintBackgroundTaskManager manager = new BlueprintBackgroundTaskManager(clock))
+            {
+                IntervalSchedule shared = new IntervalSchedule(TimeSpan.FromHours(4));
+                RegistrationTask interval = new RegistrationTask("Immediate interval", shared, true);
+                RegistrationTask regular = new RegistrationTask("Regular interval", interval.Schedule, false);
+                RegistrationTask daily = new RegistrationTask("Immediate daily", new DailySchedule([new TimeOnly(13, 0)], TimeZoneInfo.Utc), true);
+
+                manager.Start();
+                manager.RegisterTask(interval);
+                manager.RegisterTask(regular);
+                manager.RegisterTask(daily);
+                Assert(interval.Status == EBlueprintBackgroundTaskStatus.Idle && interval.Runs == 0,
+                    "RegisterTask must leave execution to the timer.");
+                Assert(regular.Status == EBlueprintBackgroundTaskStatus.Idle && regular.Runs == 0,
+                    "A schedule reused by another task must respect its own registration setting.");
+
+                manager.Pause();
+                manager.Start();
+                clock.Advance(TimeSpan.Zero);
+                Assert(interval.WaitForRuns(1) && daily.WaitForRuns(1), "The timer must run both opted-in tasks after registration and resume.");
+                Assert(regular.Runs == 0, "A regular interval must wait for its first interval.");
+
+                clock.Advance(TimeSpan.FromHours(3));
+                Assert(daily.WaitForRuns(2) && interval.Runs == 1 && regular.Runs == 0, "The daily task must keep its configured hour.");
+
+                clock.Advance(TimeSpan.FromHours(1));
+                Assert(interval.WaitForRuns(2) && regular.WaitForRuns(1), "Both intervals must keep their four-hour cadence from registration.");
+                Assert(daily.Runs == 2, "The daily registration run must occur only once.");
             }
         }
 
@@ -530,8 +567,123 @@ namespace Blueprint.Tests.Lifecycle
             }
         }
 
+        /// <summary>Μετρά τις εκτελέσεις που δρομολογεί ο manager.</summary>
+        private sealed class RegistrationTask : BlueprintBackgroundTask
+        {
+            private int fRuns;
+
+            /// <summary>Ορίζει το όνομα, το χρονοδιάγραμμα και την πρώτη εκτέλεση της δοκιμαστικής εργασίας.</summary>
+            /// <param name="name">Το όνομα της εργασίας.</param>
+            /// <param name="schedule">Το χρονοδιάγραμμα που ελέγχεται.</param>
+            /// <param name="runOnRegistration">Αν η εργασία είναι έτοιμη κατά την καταχώριση.</param>
+            public RegistrationTask(string name, BlueprintBackgroundTaskSchedule schedule, bool runOnRegistration)
+                : base(name, "Checks the registration schedule.", schedule, runOnRegistration)
+            {
+            }
+
+            /// <summary>Καταγράφει μία εκτέλεση της εργασίας.</summary>
+            public override void Run()
+            {
+                Interlocked.Increment(ref fRuns);
+            }
+
+            /// <summary>Περιμένει να ολοκληρωθεί ο αναμενόμενος αριθμός εκτελέσεων.</summary>
+            /// <param name="count">Ο αναμενόμενος αριθμός εκτελέσεων.</param>
+            /// <returns>Αν η εργασία ολοκληρώθηκε εντός του ορίου αναμονής.</returns>
+            public bool WaitForRuns(int count)
+            {
+                return SpinWait.SpinUntil(delegate
+                {
+                    return Runs == count && Status == EBlueprintBackgroundTaskStatus.Idle;
+                }, TimeSpan.FromSeconds(5));
+            }
+
+            /// <summary>Ο αριθμός των εκτελέσεων της δοκιμαστικής εργασίας.</summary>
+            public int Runs
+            {
+                get
+                {
+                    return Volatile.Read(ref fRuns);
+                }
+            }
+        }
+
+        /// <summary>Μετακινεί την ώρα και ενεργοποιεί τον timer κατά βούληση.</summary>
+        private sealed class PollingTimeProvider : TimeProvider, ITimer
+        {
+            private TimerCallback? fCallback;
+            private object? fState;
+            private DateTimeOffset fUtcNow;
+            private bool fEnabled;
+
+            /// <summary>Ορίζει την αρχική ώρα του ελέγχου.</summary>
+            /// <param name="utcNow">Η αρχική ώρα UTC.</param>
+            public PollingTimeProvider(DateTimeOffset utcNow)
+            {
+                fUtcNow = utcNow;
+            }
+
+            /// <summary>Επιστρέφει την ώρα που χρησιμοποιεί ο scheduler.</summary>
+            /// <returns>Η τρέχουσα ώρα UTC.</returns>
+            public override DateTimeOffset GetUtcNow()
+            {
+                return fUtcNow;
+            }
+
+            /// <summary>Αποθηκεύει την περιοδική σάρωση του manager.</summary>
+            /// <param name="callback">Η μέθοδος σάρωσης.</param>
+            /// <param name="state">Η κατάσταση της σάρωσης.</param>
+            /// <param name="dueTime">Ο χρόνος μέχρι την πρώτη σάρωση.</param>
+            /// <param name="period">Η περίοδος σάρωσης.</param>
+            /// <returns>Ο ελεγχόμενος timer.</returns>
+            public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+            {
+                fCallback = callback;
+                fState = state;
+                Change(dueTime, period);
+                return this;
+            }
+
+            /// <summary>Ενεργοποιεί ή απενεργοποιεί τις σαρώσεις.</summary>
+            /// <param name="dueTime">Ο χρόνος μέχρι την επόμενη σάρωση.</param>
+            /// <param name="period">Η περίοδος σάρωσης.</param>
+            /// <returns>Αν εφαρμόστηκε η αλλαγή.</returns>
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                fEnabled = dueTime != Timeout.InfiniteTimeSpan;
+                return true;
+            }
+
+            /// <summary>Μετακινεί την ώρα και εκτελεί μία ενεργή σάρωση.</summary>
+            /// <param name="elapsed">Ο χρόνος που πέρασε.</param>
+            public void Advance(TimeSpan elapsed)
+            {
+                fUtcNow = fUtcNow.Add(elapsed);
+                if (fEnabled)
+                {
+                    fCallback?.Invoke(fState);
+                }
+            }
+
+            /// <summary>Απενεργοποιεί τον timer.</summary>
+            public void Dispose()
+            {
+                fEnabled = false;
+                fCallback = null;
+                fState = null;
+            }
+
+            /// <summary>Απενεργοποιεί τον timer κατά την ασύγχρονη αποδέσμευση.</summary>
+            /// <returns>Η ολοκλήρωση της αποδέσμευσης.</returns>
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
+
         /// <summary>Εκτελεί δοσμένη ενέργεια μέσω του δημόσιου API των background tasks.</summary>
-        private sealed class CallbackTask : BackgroundTask
+        private sealed class CallbackTask : BlueprintBackgroundTask
         {
             private readonly Action fAction;
 

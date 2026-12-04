@@ -246,7 +246,7 @@ Keep one active `BlueprintDatabase` per process. Successful provider initializat
 
 Keep the instance alive while queries, writes, transactions, or background tasks use it. Deferred queries remain bound to their original database and require it when enumerated. Use a using block to ensure disposal even when registration or application work fails.
 
-Stop or dispose independent `BackgroundTasksManager` instances that use the database before disposing the database itself. Database disposal does not stop those managers. See [Background Tasks](../BackgroundTasks.md) for the recommended lifetime arrangement.
+Stop or dispose independent `BlueprintBackgroundTaskManager` instances that use the database before disposing the database itself. Database disposal does not stop those managers. See [Background Tasks](../BackgroundTasks.md) for the recommended lifetime arrangement.
 
 Disposal calls the provider's resource-release hook, closes the context, and clears the active registration. Repeated disposal is safe. Operations tied to a disposed instance reject further use; static Entity API calls require a newly initialized database with the relevant contracts registered.
 
