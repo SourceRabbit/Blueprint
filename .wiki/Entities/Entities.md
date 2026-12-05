@@ -1,0 +1,126 @@
+# Blueprint Entities
+
+## Entity API
+
+- [BlueprintEntity](Entitites-BlueprintEntity.md) describes the entity contract, inherited properties, and shared Entity API.
+  - [Contents](Entitites-BlueprintEntity.md#contents)
+  - [Inherited properties](Entitites-BlueprintEntity.md#inherited-properties)
+  - [Choosing an entity base](Entitites-BlueprintEntity.md#choosing-an-entity-base)
+  - [Define an entity](Entitites-BlueprintEntity.md#define-an-entity)
+  - [Register and create an instance](Entitites-BlueprintEntity.md#register-and-create-an-instance)
+  - [JSON serialization](Entitites-BlueprintEntity.md#json-serialization)
+    - [Serialize an entity to JSON](Entitites-BlueprintEntity.md#serialize-an-entity-to-json)
+    - [Create an entity from JSON](Entitites-BlueprintEntity.md#create-an-entity-from-json)
+      - [Reading a fallback description after import](Entitites-BlueprintEntity.md#reading-a-fallback-description-after-import)
+  - [Method index](Entitites-BlueprintEntity.md#method-index)
+    - [JSON methods](Entitites-BlueprintEntity.md#json-methods)
+    - [Build a query](Entitites-BlueprintEntity.md#build-a-query)
+    - [Read results](Entitites-BlueprintEntity.md#read-results)
+    - [Create and write entities](Entitites-BlueprintEntity.md#create-and-write-entities)
+    - [Search text](Entitites-BlueprintEntity.md#search-text)
+  - [Queries and CRUD](Entitites-BlueprintEntity.md#queries-and-crud)
+    - [Filter, order, and page](Entitites-BlueprintEntity.md#filter-order-and-page)
+      - [Where](Entitites-BlueprintEntity.md#where)
+      - [Select](Entitites-BlueprintEntity.md#select)
+      - [OrderBy and OrderByDescending](Entitites-BlueprintEntity.md#orderby-and-orderbydescending)
+      - [ThenBy and ThenByDescending](Entitites-BlueprintEntity.md#thenby-and-thenbydescending)
+      - [Skip and Take](Entitites-BlueprintEntity.md#skip-and-take)
+      - [ToList](Entitites-BlueprintEntity.md#tolist)
+      - [Combined filtering and paging example](Entitites-BlueprintEntity.md#combined-filtering-and-paging-example)
+    - [Contains with case and accent options](Entitites-BlueprintEntity.md#contains-with-case-and-accent-options)
+      - [IgnoreCase: ignore uppercase and lowercase](Entitites-BlueprintEntity.md#ignorecase-ignore-uppercase-and-lowercase)
+      - [IgnoreNonSpace: ignore accents, preserve case](Entitites-BlueprintEntity.md#ignorenonspace-ignore-accents-preserve-case)
+      - [Combine the options](Entitites-BlueprintEntity.md#combine-the-options)
+      - [Options, nulls, and SQL translation](Entitites-BlueprintEntity.md#options-nulls-and-sql-translation)
+    - [StartsWith with case and accent options](Entitites-BlueprintEntity.md#startswith-with-case-and-accent-options)
+    - [Single rows and aggregates](Entitites-BlueprintEntity.md#single-rows-and-aggregates)
+      - [FirstOrDefault](Entitites-BlueprintEntity.md#firstordefault)
+      - [SingleOrDefault](Entitites-BlueprintEntity.md#singleordefault)
+      - [Any](Entitites-BlueprintEntity.md#any)
+      - [Count and LongCount](Entitites-BlueprintEntity.md#count-and-longcount)
+      - [Combined result examples](Entitites-BlueprintEntity.md#combined-result-examples)
+    - [Query a language](Entitites-BlueprintEntity.md#query-a-language)
+    - [Create](Entitites-BlueprintEntity.md#create)
+    - [Insert](Entitites-BlueprintEntity.md#insert)
+    - [Update](Entitites-BlueprintEntity.md#update)
+    - [Delete](Entitites-BlueprintEntity.md#delete)
+    - [Group multiple writes](Entitites-BlueprintEntity.md#group-multiple-writes)
+    - [Query limits and cached entities](Entitites-BlueprintEntity.md#query-limits-and-cached-entities)
+  - [Migrating existing entities](Entitites-BlueprintEntity.md#migrating-existing-entities)
+    - [Updating namespace imports](Entitites-BlueprintEntity.md#updating-namespace-imports)
+    - [Migrating interface contracts](Entitites-BlueprintEntity.md#migrating-interface-contracts)
+  - [Related topics](Entitites-BlueprintEntity.md#related-topics)
+- [BlueprintEntityDB](Entitites-BlueprintEntityDB.md) reads from and writes to SQL.
+  - [When to use BlueprintEntityDB](Entitites-BlueprintEntityDB.md#when-to-use-blueprintentitydb)
+  - [Define and register a DB entity](Entitites-BlueprintEntityDB.md#define-and-register-a-db-entity)
+  - [Read and write data](Entitites-BlueprintEntityDB.md#read-and-write-data)
+  - [Related entities](Entitites-BlueprintEntityDB.md#related-entities)
+- [BlueprintEntityRAM](Entitites-BlueprintEntityRAM.md) serves eligible queries from RAM and synchronizes the cache through SQL Server Change Tracking.
+  - [When to use BlueprintEntityRAM](Entitites-BlueprintEntityRAM.md#when-to-use-blueprintentityram)
+  - [Define and register a RAM entity](Entitites-BlueprintEntityRAM.md#define-and-register-a-ram-entity)
+  - [Read from RAM or SQL](Entitites-BlueprintEntityRAM.md#read-from-ram-or-sql)
+  - [Write and refresh](Entitites-BlueprintEntityRAM.md#write-and-refresh)
+  - [Cache configuration](Entitites-BlueprintEntityRAM.md#cache-configuration)
+
+## Entity Mapping
+
+- [Data Annotations](Entitites-DataAnnotations.md) covers field configuration, indexes, generated values, and concurrency tokens.
+  - [Annotation reference](Entitites-DataAnnotations.md#annotation-reference)
+  - [Reading the examples](Entitites-DataAnnotations.md#reading-the-examples)
+  - [Blueprint annotations](Entitites-DataAnnotations.md#blueprint-annotations)
+    - [Entity](Entitites-DataAnnotations.md#entity)
+    - [EntityIndex](Entitites-DataAnnotations.md#entityindex)
+    - [Multilingual](Entitites-DataAnnotations.md#multilingual)
+    - [FallbackToDefaultLanguage](Entitites-DataAnnotations.md#fallbacktodefaultlanguage)
+    - [AutoInclude](Entitites-DataAnnotations.md#autoinclude)
+  - [.NET and EF Core annotations](Entitites-DataAnnotations.md#net-and-ef-core-annotations)
+    - [Required](Entitites-DataAnnotations.md#required)
+    - [MaxLength](Entitites-DataAnnotations.md#maxlength)
+    - [StringLength](Entitites-DataAnnotations.md#stringlength)
+    - [Timestamp](Entitites-DataAnnotations.md#timestamp)
+    - [ConcurrencyCheck](Entitites-DataAnnotations.md#concurrencycheck)
+    - [Column](Entitites-DataAnnotations.md#column)
+    - [NotMapped](Entitites-DataAnnotations.md#notmapped)
+    - [ForeignKey](Entitites-DataAnnotations.md#foreignkey)
+    - [InverseProperty](Entitites-DataAnnotations.md#inverseproperty)
+    - [Precision](Entitites-DataAnnotations.md#precision)
+    - [DefaultValue](Entitites-DataAnnotations.md#defaultvalue)
+    - [DefaultValueSql](Entitites-DataAnnotations.md#defaultvaluesql)
+    - [ReadOnly](Entitites-DataAnnotations.md#readonly)
+  - [Example contract](Entitites-DataAnnotations.md#example-contract)
+  - [Nullability and defaults](Entitites-DataAnnotations.md#nullability-and-defaults)
+  - [Read-only and computed properties](Entitites-DataAnnotations.md#read-only-and-computed-properties)
+  - [Concurrency](Entitites-DataAnnotations.md#concurrency)
+  - [Related topics](Entitites-DataAnnotations.md#related-topics)
+- [Relationships](Entitites-Relationships.md) covers foreign keys, references, inverse collections, and automatic loading.
+  - [Define a brand and its products](Entitites-Relationships.md#define-a-brand-and-its-products)
+  - [Load related data](Entitites-Relationships.md#load-related-data)
+  - [Insert a parent and child together](Entitites-Relationships.md#insert-a-parent-and-child-together)
+  - [Updates and deletes](Entitites-Relationships.md#updates-and-deletes)
+  - [Related topics](Entitites-Relationships.md#related-topics)
+- [Multilingual Entities](Entitites-MultilingualEntities.md) covers languages and translations.
+  - [Configure languages](Entitites-MultilingualEntities.md#configure-languages)
+  - [Declare translated fields](Entitites-MultilingualEntities.md#declare-translated-fields)
+  - [Write translations](Entitites-MultilingualEntities.md#write-translations)
+  - [Read a language](Entitites-MultilingualEntities.md#read-a-language)
+  - [Default-language fallback](Entitites-MultilingualEntities.md#default-language-fallback)
+  - [Required translations and configuration changes](Entitites-MultilingualEntities.md#required-translations-and-configuration-changes)
+  - [Related topics](Entitites-MultilingualEntities.md#related-topics)
+
+## Triggers
+
+- [Entity Triggers](EntityTriggers/Entitites-EntityTriggers.md) shows how to declare and install prepared triggers.
+  - [Contents](EntityTriggers/Entitites-EntityTriggers.md#contents)
+  - [BlueprintEntityTrigger](EntityTriggers/Entitites-EntityTriggers.md#blueprintentitytrigger)
+    - [Declare a trigger](EntityTriggers/Entitites-EntityTriggers.md#declare-a-trigger)
+  - [Prepared Triggers](EntityTriggers/Entitites-EntityTriggers.md#prepared-triggers)
+    - [PreparedTrigger_MaintainCount](EntityTriggers/PreparedTriggers/PreparedTrigger_MaintainCount.md) counts related rows, such as products per brand.
+    - [PreparedTrigger_MaintainHierarchyLevel](EntityTriggers/PreparedTriggers/PreparedTrigger_MaintainHierarchyLevel.md) maintains the depth of each row in a tree.
+    - [PreparedTrigger_MaintainValue](EntityTriggers/PreparedTriggers/PreparedTrigger_MaintainValue.md) stores a calculated decimal value, such as a price with VAT.
+    - [PreparedTrigger_MaintainValueHistory](EntityTriggers/PreparedTriggers/PreparedTrigger_MaintainValueHistory.md) records daily changes to a stored value.
+    - [PreparedTrigger_MaintainParentMinimum](EntityTriggers/PreparedTriggers/PreparedTrigger_MaintainParentMinimum.md) stores the minimum of dated child values on the parent.
+    - [PreparedTrigger_MaintainFirstValue](EntityTriggers/PreparedTriggers/PreparedTrigger_MaintainFirstValue.md) copies a value from the first child row in sort order.
+    - [Registration and existing rows](EntityTriggers/Entitites-EntityTriggers.md#registration-and-existing-rows)
+  - [Related topics](EntityTriggers/Entitites-EntityTriggers.md#related-topics)
+
+[Wiki home](../README.md)
