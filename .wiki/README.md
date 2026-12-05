@@ -86,10 +86,10 @@ This manual describes the consumer API available in this repository. Examples ta
 
 ## Blueprint System Metrics
 
-- [BlueprintSystemMetricsReporter](SystemMetricsReporte/BlueprintSystemMetricsReporter.md) defines the shared API for system metrics reports.
-  - [SqlSystemMetricsReporter](SystemMetricsReporte/SqlSystemMetricsReporter.md) stores system metrics reports in SQL Server.
+- [BlueprintSystemMetricsReporter](SystemMetricsReporter/BlueprintSystemMetricsReporter.md) defines the shared API for system metrics reports.
+  - [SqlSystemMetricsReporter](SystemMetricsReporter/SqlSystemMetricsReporter.md) stores system metrics reports in SQL Server.
 
-<sub>[Full index](SystemMetricsReporte/SystemMetricsReporter.md)</sub>
+<sub>[Full index](SystemMetricsReporter/SystemMetricsReporter.md)</sub>
 
 ## Help
 
