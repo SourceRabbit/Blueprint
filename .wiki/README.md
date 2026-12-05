@@ -84,6 +84,10 @@ This manual describes the consumer API available in this repository. Examples ta
 
 <sub>[Full index](Log/Log.md)</sub>
 
+## Blueprint System Metrics
+
+- [System Metrics Reporter](SystemMetricsReporter.md) records host CPU, system RAM, and application RAM in SQL Server.
+
 ## Help
 
 - [Troubleshooting](Troubleshooting.md): identify common configuration, mapping, query, and transaction problems.
