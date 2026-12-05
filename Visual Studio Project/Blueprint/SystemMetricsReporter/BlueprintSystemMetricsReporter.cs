@@ -47,6 +47,18 @@ namespace Blueprint.SystemMetricsReporter
         /// <remarks>The caller chooses when to report. Implementations use CollectSample to obtain the measurements.</remarks>
         public abstract void WriteReport();
 
+        /// <summary>Reads the reports recorded during the requested interval ending at the current UTC time.</summary>
+        /// <param name="period">The positive duration to look back from the current UTC time.</param>
+        /// <param name="machineName">The machine name to match, or null to include all machines.</param>
+        /// <returns>A read-only list ordered from newest to oldest, or an empty list when no reports match.</returns>
+        /// <exception cref="ArgumentOutOfRangeException">The period is zero or negative.</exception>
+        /// <exception cref="ArgumentException">The machine name is empty, consists of whitespace, or exceeds 255 characters.</exception>
+        public abstract IReadOnlyList<SystemMetricsSample> ReadReports(TimeSpan period, string? machineName = null);
+
+        /// <summary>Reads the distinct names of machines that have stored reports.</summary>
+        /// <returns>The machine names in ascending order, or an empty list when there are no reports.</returns>
+        public abstract List<string> ReadMachineNames();
+
         /// <summary>Deletes reports that are older than the configured retention duration.</summary>
         /// <remarks>The caller chooses when to delete expired reports. Implementations use GetRetentionCutoffUtc to determine the cutoff.</remarks>
         public abstract void DeleteExpiredReports();
@@ -59,7 +71,7 @@ namespace Blueprint.SystemMetricsReporter
         {
             lock (fSyncRoot)
             {
-                EnsureInitialized();
+                EnsureInitializedUnderLock();
                 DateTime sampledAtUtc = DateTime.UtcNow;
                 double cpuUsagePercent = fReader.ReadCpuUsage() ?? 0;
                 (long TotalBytes, long AvailableBytes) systemRam = SystemMetricsReader.ReadSystemRam() ?? (0, 0);
@@ -75,17 +87,41 @@ namespace Blueprint.SystemMetricsReporter
         /// <exception cref="InvalidOperationException">The reporter has not been initialized.</exception>
         protected DateTime GetRetentionCutoffUtc()
         {
+            return GetReportRangeUtc(fRetention).FromUtc;
+        }
+
+        /// <summary>Calculates the inclusive bounds for a period ending at the current UTC time.</summary>
+        /// <param name="period">The positive duration to look back from the current UTC time.</param>
+        /// <returns>The inclusive UTC start and end of the range.</returns>
+        /// <exception cref="ArgumentOutOfRangeException">The period is zero or negative.</exception>
+        /// <exception cref="ObjectDisposedException">The reporter has been disposed.</exception>
+        /// <exception cref="InvalidOperationException">The reporter has not been initialized.</exception>
+        protected (DateTime FromUtc, DateTime ToUtc) GetReportRangeUtc(TimeSpan period)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(period, TimeSpan.Zero);
             lock (fSyncRoot)
             {
-                EnsureInitialized();
-                long cutoffTicks = Math.Max(DateTime.MinValue.Ticks, DateTime.UtcNow.Ticks - fRetention.Ticks);
-                return new DateTime(cutoffTicks, DateTimeKind.Utc);
+                EnsureInitializedUnderLock();
+                DateTime toUtc = DateTime.UtcNow;
+                long fromTicks = Math.Max(DateTime.MinValue.Ticks, toUtc.Ticks - period.Ticks);
+                return (new DateTime(fromTicks, DateTimeKind.Utc), toUtc);
             }
         }
 
         /// <summary>Prepares the destination for writing samples.</summary>
         /// <remarks>Runs synchronously inside Initialize and may be called again after a failed initialization.</remarks>
         protected abstract void InitializeReporter();
+
+        /// <summary>Verifies that the reporter is initialized and available for a storage operation.</summary>
+        /// <exception cref="ObjectDisposedException">The reporter has been disposed.</exception>
+        /// <exception cref="InvalidOperationException">The reporter has not been initialized.</exception>
+        protected void EnsureInitialized()
+        {
+            lock (fSyncRoot)
+            {
+                EnsureInitializedUnderLock();
+            }
+        }
 
         /// <summary>Releases the resources used by the reporter.</summary>
         public void Dispose()
@@ -114,7 +150,7 @@ namespace Blueprint.SystemMetricsReporter
         /// <summary>Verifies that the reporter is available while its state is locked.</summary>
         /// <exception cref="ObjectDisposedException">The reporter has been disposed.</exception>
         /// <exception cref="InvalidOperationException">The reporter has not been initialized.</exception>
-        private void EnsureInitialized()
+        private void EnsureInitializedUnderLock()
         {
             ObjectDisposedException.ThrowIf(fIsDisposed, this);
             if (!fIsInitialized)

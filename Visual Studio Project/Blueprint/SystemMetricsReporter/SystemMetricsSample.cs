@@ -20,7 +20,7 @@ namespace Blueprint.SystemMetricsReporter
         /// <param name="systemTotalRamBytes">Total physical RAM in bytes, or zero when unavailable.</param>
         /// <param name="systemAvailableRamBytes">Available physical RAM in bytes, or zero when unavailable.</param>
         /// <param name="applicationWorkingSetBytes">The application process working set in bytes, or zero when unavailable.</param>
-        internal SystemMetricsSample(DateTime sampledAtUtc, string machineName, double cpuUsagePercent, long systemTotalRamBytes, long systemAvailableRamBytes, long applicationWorkingSetBytes)
+        public SystemMetricsSample(DateTime sampledAtUtc, string machineName, double cpuUsagePercent, long systemTotalRamBytes, long systemAvailableRamBytes, long applicationWorkingSetBytes)
         {
             fSampledAtUtc = sampledAtUtc;
             fMachineName = machineName;

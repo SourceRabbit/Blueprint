@@ -86,7 +86,10 @@ This manual describes the consumer API available in this repository. Examples ta
 
 ## Blueprint System Metrics
 
-- [System Metrics Reporter](SystemMetricsReporter.md) records host CPU, system RAM, and application RAM in SQL Server.
+- [BlueprintSystemMetricsReporter](SystemMetricsReporte/BlueprintSystemMetricsReporter.md) defines the shared API for system metrics reports.
+  - [SqlSystemMetricsReporter](SystemMetricsReporte/SqlSystemMetricsReporter.md) stores system metrics reports in SQL Server.
+
+<sub>[Full index](SystemMetricsReporte/SystemMetricsReporter.md)</sub>
 
 ## Help
 
