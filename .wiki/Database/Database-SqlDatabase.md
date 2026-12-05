@@ -4,7 +4,7 @@
 
 This guide covers connection settings, languages, entity registration, and application lifetime. Its complete example follows the [EntitiesTutorial](../../Visual%20Studio%20Project/Blueprint.Tests/Tutorial1/EntitiesTutorial.cs) initialization flow.
 
-Before writing code, read [Contributing](../Contributing.md). Follow [Getting Started](../GettingStarted.md) to reference Blueprint in a .NET 10 application using C# 14.
+Before writing code, read [Contributing](../Contributing/Contributing.md). Follow [Getting Started](../GettingStarted.md) to reference Blueprint in a .NET 10 application using C# 14.
 
 ## Configuration and languages
 

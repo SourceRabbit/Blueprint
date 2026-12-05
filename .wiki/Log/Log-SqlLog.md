@@ -235,4 +235,4 @@ There is no automatic retention policy. Call `DeleteFromLog` explicitly when cle
 
 ## Related topics
 
-[BlueprintLog](Log-BlueprintLog.md) · [Getting Started](../GettingStarted.md) · [SQL Server](../Database/Database-SqlDatabase.md) · [Transactions](../Database/Database-Transactions.md) · [Contributing](../Contributing.md)
+[BlueprintLog](Log-BlueprintLog.md) · [Getting Started](../GettingStarted.md) · [SQL Server](../Database/Database-SqlDatabase.md) · [Transactions](../Database/Database-Transactions.md) · [Contributing](../Contributing/Contributing.md)

@@ -228,4 +228,4 @@ Reading does not reconstruct the original `Exception` object. Later writes do no
 
 ## Related topics
 
-[SqlLog](Log-SqlLog.md) · [Getting Started](../GettingStarted.md) · [Contributing](../Contributing.md)
+[SqlLog](Log-SqlLog.md) · [Getting Started](../GettingStarted.md) · [Contributing](../Contributing/Contributing.md)

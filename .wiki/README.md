@@ -71,7 +71,7 @@ This manual describes the consumer API available in this repository. Examples ta
 ## Help
 
 - [Troubleshooting](Troubleshooting.md): identify common configuration, mapping, query, and transaction problems.
-- [Contributing](Contributing.md): coding style, naming rules, documentation comments, and contribution guidelines.
+- [Contributing](Contributing/Contributing.md): coding style, naming rules, documentation comments, and contribution guidelines.
 
 ## Reading the examples
 

@@ -2,7 +2,7 @@
 
 Install Blueprint in your .NET 10 project from NuGet or download the DLL and its debugging symbols from the latest GitHub release.
 
-**Before writing any code, you must read [Contributing.md](Contributing.md) and follow its rules.** These conventions apply to library code, applications, tests, demos, and documentation examples.
+**Before writing any code, you must read [Contributing.md](Contributing/Contributing.md) and follow its rules.** These conventions apply to library code, applications, tests, demos, and documentation examples.
 
 ## Requirements
 
