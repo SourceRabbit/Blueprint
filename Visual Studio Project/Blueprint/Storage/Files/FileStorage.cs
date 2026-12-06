@@ -67,7 +67,7 @@ namespace Storage.Files
         }
 
         /// <summary>Gets the exclusive file size limit in bytes for each call to <see cref="Save"/>.</summary>
-        protected long MaxFileSizeBytes
+        public long MaxFileSizeBytes
         {
             get
             {
@@ -76,7 +76,7 @@ namespace Storage.Files
         }
 
         /// <summary>Gets whether the provider may store multiple files with identical content.</summary>
-        protected bool AllowDuplicates
+        public bool AllowDuplicates
         {
             get
             {
