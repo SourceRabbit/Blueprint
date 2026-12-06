@@ -721,4 +721,4 @@ Keep transaction callbacks synchronous and use the queued operations. Do not sta
 
 ## Related topics
 
-[SQL Server](Database-SqlDatabase.md) · [Transactions](Database-Transactions.md) · [Relationships](../Entities/Entitites-Relationships.md) · [Queries and CRUD](../Entities/Entitites-BlueprintEntity.md#queries-and-crud) · [Data Annotations](../Entities/Entitites-DataAnnotations.md) · [Multilingual Entities](../Entities/Entitites-MultilingualEntities.md) · [RAM Caching](Database-RAMCaching.md)
+[SQL Server](Database-SqlDatabase.md) · [Transactions](Database-Transactions.md) · [Relationships](../Entities/Entitites-Relationships.md) · [Queries and CRUD](../Entities/Entitites-BlueprintEntity.md#queries-and-crud) · [Data Annotations](../Entities/Entitites-DataAnnotations.md) · [Multilingual Properties](../Entities/Entitites-MultilingualEntities.md) · [RAM Caching](Database-RAMCaching.md)

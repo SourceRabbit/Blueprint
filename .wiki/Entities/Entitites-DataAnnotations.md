@@ -102,7 +102,7 @@ Apply `[Multilingual]` to a mapped string property to store a separate value for
 public abstract string? Title { get; set; }
 ```
 
-`CurrentLanguage` selects the value read or assigned on an instance. Queries select a language through the Entity API. Abstract properties are supported; implemented multilingual properties require overridable accessors. Without fallback, a missing translation stays null or empty when read. See [Multilingual Entities](Entitites-MultilingualEntities.md) for language configuration and read/write examples.
+`CurrentLanguage` selects the value read or assigned on an instance. Queries select a language through the Entity API. Abstract properties are supported; implemented multilingual properties require overridable accessors. Without fallback, a missing translation stays null or empty when read. See [Multilingual Properties](Entitites-MultilingualEntities.md) for language configuration and read/write examples.
 
 ### FallbackToDefaultLanguage
 

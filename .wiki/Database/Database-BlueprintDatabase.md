@@ -17,7 +17,7 @@ For a complete initialization example, see [SQL Server](Database-SqlDatabase.md#
 
 The protected base constructor receives a database name, a connection string, a `List<BlueprintLanguage>`, and an optional `int poolSize = 10`. The pool size sets the number of EF Core contexts for this instance. Values below 1 throw `ArgumentOutOfRangeException`. The base constructor validates and stores the settings, captures an independent language configuration, and creates the instance's transaction factory. The base constructor does not open a database connection. The concrete provider initializes and activates the database before applications use the Entity API.
 
-The language list must be nonempty, with unique IDs and case-insensitively unique prefixes. Exactly one language must have an empty prefix; that language is the default. Changing the original list after construction does not reconfigure the database. See [Multilingual Entities](../Entities/Entitites-MultilingualEntities.md) for the full language rules and translation behavior.
+The language list must be nonempty, with unique IDs and case-insensitively unique prefixes. Exactly one language must have an empty prefix; that language is the default. Changing the original list after construction does not reconfigure the database. See [Multilingual Properties](../Entities/Entitites-MultilingualEntities.md) for the full language rules and translation behavior.
 
 The database name, connection settings, languages, and pool size are fixed at construction. To change them, finish existing work, dispose the database, and initialize a new instance with the required configuration.
 
@@ -72,7 +72,7 @@ Reading `database.ConnectionString` does not open a connection. The property has
 
 The independent language configuration captured during construction. Each `BlueprintLanguage` exposes a read-only `ID` and `Prefix`. The language with an empty prefix is the default, regardless of its ID or position in the list.
 
-Use `database.Languages` to inspect the configured languages. Changing the list originally passed to the constructor does not change this snapshot or rebuild the model. A new language configuration requires a new database instance. See [Multilingual Entities](../Entities/Entitites-MultilingualEntities.md).
+Use `database.Languages` to inspect the configured languages. Changing the list originally passed to the constructor does not change this snapshot or rebuild the model. A new language configuration requires a new database instance. See [Multilingual Properties](../Entities/Entitites-MultilingualEntities.md).
 
 ### TransactionFactory
 

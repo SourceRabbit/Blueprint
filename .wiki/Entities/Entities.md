@@ -98,7 +98,7 @@
   - [Insert a parent and child together](Entitites-Relationships.md#insert-a-parent-and-child-together)
   - [Updates and deletes](Entitites-Relationships.md#updates-and-deletes)
   - [Related topics](Entitites-Relationships.md#related-topics)
-- [Multilingual Entities](Entitites-MultilingualEntities.md) covers languages and translations.
+- [Multilingual Properties](Entitites-MultilingualEntities.md) covers languages and translations.
   - [Configure languages](Entitites-MultilingualEntities.md#configure-languages)
   - [Declare translated fields](Entitites-MultilingualEntities.md#declare-translated-fields)
   - [Write translations](Entitites-MultilingualEntities.md#write-translations)

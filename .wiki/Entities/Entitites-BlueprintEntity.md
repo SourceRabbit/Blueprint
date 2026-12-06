@@ -21,7 +21,7 @@
 | `ID` | `long` | The primary key, stored as `bigint` in SQL Server. A new entity starts with zero; insertion assigns the generated ID to the same instance. |
 | `CurrentLanguage` | `long` | The configured language ID used when reading or assigning multilingual properties. It is not stored as a database column. |
 
-New instances use the language whose configured prefix is empty. The default language is determined by that prefix, not by a particular ID. See [Multilingual Entities](Entitites-MultilingualEntities.md) for language configuration and translated properties.
+New instances use the language whose configured prefix is empty. The default language is determined by that prefix, not by a particular ID. See [Multilingual Properties](Entitites-MultilingualEntities.md) for language configuration and translated properties.
 
 ## Choosing an entity base
 
@@ -573,4 +573,4 @@ The Entity API calls stay the same. With unchanged names and mappings, this migr
 
 ## Related topics
 
-[SQL Server](../Database/Database-SqlDatabase.md) · [Data Annotations](Entitites-DataAnnotations.md) · [Relationships](Entitites-Relationships.md) · [Multilingual Entities](Entitites-MultilingualEntities.md) · [EShop - Checkout Tutorial](../Database/Database-EShopCheckoutTutorial.md) · [User manual](../README.md) · [Transactions](../Database/Database-Transactions.md) · [RAM Caching](../Database/Database-RAMCaching.md)
+[SQL Server](../Database/Database-SqlDatabase.md) · [Data Annotations](Entitites-DataAnnotations.md) · [Relationships](Entitites-Relationships.md) · [Multilingual Properties](Entitites-MultilingualEntities.md) · [EShop - Checkout Tutorial](../Database/Database-EShopCheckoutTutorial.md) · [User manual](../README.md) · [Transactions](../Database/Database-Transactions.md) · [RAM Caching](../Database/Database-RAMCaching.md)

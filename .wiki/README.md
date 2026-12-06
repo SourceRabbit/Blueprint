@@ -21,7 +21,7 @@ This manual describes the consumer API available in this repository. Examples ta
   - [BlueprintEntityRAM](Entities/Entitites-BlueprintEntityRAM.md) serves eligible queries from RAM and uses SQL Server Change Tracking to synchronize the cache.
 - [Data Annotations](Entities/Entitites-DataAnnotations.md): configure fields, indexes, generated values, and concurrency tokens.
   - [Relationships](Entities/Entitites-Relationships.md): define foreign keys, reference properties, inverse collections, and automatic loading.
-  - [Multilingual Entities](Entities/Entitites-MultilingualEntities.md): configure languages and read or update translations.
+  - [Multilingual Properties](Entities/Entitites-MultilingualEntities.md): configure languages and read or update translations.
 - [Entity Triggers](Entities/EntityTriggers/Entitites-EntityTriggers.md) shows how to declare and install prepared triggers.
 
 <sub>[Full index](Entities/Entities.md)</sub>
