@@ -42,25 +42,78 @@ if (-not (Test-Path -LiteralPath (Join-Path $destinationRoot '.git')) -or $desti
 [string] $sourceUrl = "https://github.com/$repository/blob/$([Uri]::EscapeDataString($sourceBranch))"
 [System.Collections.Generic.Dictionary[string, byte[]]] $preparedFiles = [System.Collections.Generic.Dictionary[string, byte[]]]::new()
 [System.Collections.Generic.Dictionary[string, string]] $wikiPagePaths = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
+[System.Collections.Generic.Dictionary[string, hashtable]] $wikiPages = [System.Collections.Generic.Dictionary[string, hashtable]]::new([StringComparer]::OrdinalIgnoreCase)
+[regex] $pageHeadingPattern = '\A[ \t]{0,3}#[ \t]+(?<title>[^\r\n]+?)(?:[ \t]+#+)?[ \t]*(?<lineBreak>\r?\n|\z)'
+[System.IO.FileInfo[]] $sourceFiles = Get-ChildItem -LiteralPath $sourceRoot -File -Recurse
 
-foreach ($sourceFile in Get-ChildItem -LiteralPath $sourceRoot -File -Recurse)
+foreach ($sourceFile in $sourceFiles)
 {
-    [string] $relativePath = [System.IO.Path]::GetRelativePath($sourceRoot, $sourceFile.FullName).Replace('\', '/')
-    [string] $destinationPath = $relativePath
-    if ($relativePath -ceq 'README.md')
+    if ($sourceFile.Extension -ne '.md')
     {
-        $destinationPath = 'Home.md'
+        continue
     }
 
-    if ($sourceFile.Extension -eq '.md')
+    [string] $relativePath = [System.IO.Path]::GetRelativePath($sourceRoot, $sourceFile.FullName).Replace('\', '/')
+    [string] $content = [System.IO.File]::ReadAllText($sourceFile.FullName)
+    [System.Text.RegularExpressions.Match] $pageHeading = $pageHeadingPattern.Match($content)
+    [string] $wikiTitle = $sourceFile.BaseName
+    if ($pageHeading.Success)
     {
-        [string] $wikiPageName = [System.IO.Path]::GetFileNameWithoutExtension($destinationPath)
-        if (-not $wikiPagePaths.TryAdd($wikiPageName, $relativePath))
+        $wikiTitle = $pageHeading.Groups['title'].Value.Trim() -replace '[ \t]+', ' '
+        if ([string]::IsNullOrWhiteSpace($wikiTitle))
         {
-            throw "Duplicate Wiki page name '${wikiPageName}': '$($wikiPagePaths[$wikiPageName])' and '$relativePath'."
+            throw "Empty Wiki page title in '$relativePath'."
         }
 
-        [string] $content = [System.IO.File]::ReadAllText($sourceFile.FullName)
+        # Διατηρούμε το anchor της επικεφαλίδας που αφαιρείται από το δημοσιευμένο περιεχόμενο.
+        [string] $headingAnchor = ($wikiTitle.ToLowerInvariant() -replace '[^\p{L}\p{M}\p{Nd}_ -]', '').Replace(' ', '-')
+        $content = $content.Substring($pageHeading.Length)
+        if ($headingAnchor)
+        {
+            [string] $lineBreak = $pageHeading.Groups['lineBreak'].Value
+            if (-not $lineBreak)
+            {
+                $lineBreak = "`n"
+            }
+            $content = ('<a name="{0}"></a>' -f $headingAnchor) + $lineBreak + $lineBreak + $content.TrimStart([char[]]"`r`n")
+        }
+    }
+
+    if ($relativePath -ceq 'README.md')
+    {
+        $wikiTitle = 'Home'
+    }
+    if ($wikiTitle -match '[\\/:*?"<>|\p{Cc}]')
+    {
+        throw "Unsupported Wiki page title '${wikiTitle}' in '$relativePath'."
+    }
+
+    [string] $wikiPageName = $wikiTitle.Replace(' ', '-')
+    if (-not $wikiPagePaths.TryAdd($wikiPageName, $relativePath))
+    {
+        throw "Duplicate Wiki page name '${wikiPageName}': '$($wikiPagePaths[$wikiPageName])' and '$relativePath'."
+    }
+
+    [string] $destinationDirectoryName = [System.IO.Path]::GetDirectoryName($relativePath)
+    [string] $destinationPath = "$wikiTitle.md"
+    if ($destinationDirectoryName)
+    {
+        $destinationPath = "$($destinationDirectoryName.Replace('\', '/'))/$destinationPath"
+    }
+    $wikiPages.Add($relativePath, @{
+        DestinationPath = $destinationPath
+        Url = "$wikiUrl/$([Uri]::EscapeDataString($wikiPageName))"
+        Content = $content
+    })
+}
+
+foreach ($sourceFile in $sourceFiles)
+{
+    [string] $relativePath = [System.IO.Path]::GetRelativePath($sourceRoot, $sourceFile.FullName).Replace('\', '/')
+    if ($wikiPages.ContainsKey($relativePath))
+    {
+        [hashtable] $wikiPage = $wikiPages[$relativePath]
+        [string] $content = $wikiPage.Content
         foreach ($link in [regex]::Matches($content, '\]\((?<target>[^)\r\n]+)\)'))
         {
             [string] $target = $link.Groups['target'].Value
@@ -80,14 +133,9 @@ foreach ($sourceFile in Get-ChildItem -LiteralPath $sourceRoot -File -Recurse)
             if ($targetPath.StartsWith($sourcePrefix, [StringComparison]::OrdinalIgnoreCase))
             {
                 [string] $wikiPath = [System.IO.Path]::GetRelativePath($sourceRoot, $targetPath).Replace('\', '/')
-                if ($wikiPath.EndsWith('.md', [StringComparison]::OrdinalIgnoreCase))
+                if ($wikiPages.ContainsKey($wikiPath))
                 {
-                    [string] $linkedPageName = [System.IO.Path]::GetFileNameWithoutExtension($wikiPath)
-                    if ($wikiPath -ceq 'README.md')
-                    {
-                        $linkedPageName = 'Home'
-                    }
-                    $convertedTarget = "$wikiUrl/$([Uri]::EscapeDataString($linkedPageName))"
+                    $convertedTarget = $wikiPages[$wikiPath].Url
                 }
                 else
                 {
@@ -110,11 +158,11 @@ foreach ($sourceFile in Get-ChildItem -LiteralPath $sourceRoot -File -Recurse)
             }
             $content = $content.Replace($link.Value, "]($convertedTarget)")
         }
-        $preparedFiles.Add($destinationPath, [System.Text.Encoding]::UTF8.GetBytes($content))
+        $preparedFiles.Add($wikiPage.DestinationPath, [System.Text.Encoding]::UTF8.GetBytes($content))
     }
     else
     {
-        $preparedFiles.Add($destinationPath, [System.IO.File]::ReadAllBytes($sourceFile.FullName))
+        $preparedFiles.Add($relativePath, [System.IO.File]::ReadAllBytes($sourceFile.FullName))
     }
 }
 

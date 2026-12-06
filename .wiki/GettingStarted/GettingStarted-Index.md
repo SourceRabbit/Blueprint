@@ -1,4 +1,6 @@
-# Getting Started
+# Getting Started Index
+
+<a name="getting-started"></a>
 
 Install Blueprint in a .NET 10 project, then follow the [checkout tutorial](../Database/Database-EShopCheckoutTutorial.md) for a complete application example.
 
