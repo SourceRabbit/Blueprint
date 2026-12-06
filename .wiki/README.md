@@ -55,7 +55,7 @@ This manual describes the consumer API available in this repository. Examples ta
 ## Blueprint File Storage
 
 - [FileStorage](Storage/Storage-FileStorage.md) defines how to save file bytes with a size limit and optional extension restrictions.
-  - [LocalFileStorage](Storage/Storage-LocalFileStorage.md) saves files on disk under names derived from their SHA-256 hash and timestamp, and returns their public URLs.
+  - [LocalFileStorage](Storage/Storage-LocalFileStorage.md) saves files on disk under names derived from their SHA-256 hash and original extension, and returns their public URLs.
 
 <sub>[Full index](Storage/Storage.md)</sub>
 

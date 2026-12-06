@@ -78,7 +78,8 @@ namespace Blueprint.SystemMetricsReporter.Sql
                                     [CpuUsagePercent] float(53) NOT NULL,
                                     [SystemTotalRamBytes] bigint NOT NULL,
                                     [SystemAvailableRamBytes] bigint NOT NULL,
-                                    [ApplicationWorkingSetBytes] bigint NOT NULL
+                                    [ApplicationWorkingSetBytes] bigint NOT NULL,
+                                    INDEX [IX_SampledAtUtc] NONCLUSTERED ([SampledAtUtc])
                                 );
                             END TRY
                             BEGIN CATCH

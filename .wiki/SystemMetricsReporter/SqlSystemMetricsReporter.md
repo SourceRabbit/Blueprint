@@ -23,7 +23,7 @@ The example assumes an active `SqlDatabase`. Call `WriteReport()` on your applic
 
 ## SQL Server table
 
-Each row contains the originating machine name, CPU usage, system RAM, application RAM, and the `SampledAtUtc` timestamp. New tables store `SampledAtUtc` as `datetime2(0)`.
+Each row contains the originating machine name, CPU usage, system RAM, application RAM, and the `SampledAtUtc` timestamp. New tables store `SampledAtUtc` as `datetime2(0)` and create a nonclustered index on that column for date-range reads and retention cleanup.
 
 Call `DeleteExpiredReports()` whenever your application needs to clean up old reports. The cutoff applies to the whole table, including rows recorded by other machines.
 

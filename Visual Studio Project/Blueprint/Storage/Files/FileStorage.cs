@@ -8,28 +8,23 @@ namespace Storage.Files
     {
         /// <summary>The exclusive file size limit in bytes.</summary>
         private readonly long fMaxFileSizeBytes;
+        /// <summary>Whether the provider may store multiple files with identical content.</summary>
+        private readonly bool fAllowDuplicates;
         /// <summary>The extension list shared with callers through <see cref="AllowedExtensions"/>.</summary>
         private readonly List<string> fAllowedExtensions = new List<string>();
 
-        /// <summary>Sets the file size limit and starts with an empty list of allowed extensions.</summary>
+        /// <summary>Sets the file size limit, duplicate setting, and allowed extensions.</summary>
         /// <param name="maxFileSizeBytes">Each file must be smaller than this limit in bytes.</param>
-        /// <exception cref="ArgumentOutOfRangeException">The size limit is negative.</exception>
-        protected FileStorage(long maxFileSizeBytes)
-        {
-            ArgumentOutOfRangeException.ThrowIfNegative(maxFileSizeBytes);
-            fMaxFileSizeBytes = maxFileSizeBytes;
-        }
-
-        /// <summary>Sets the file size limit and copies the supplied extensions into <see cref="AllowedExtensions"/>.</summary>
-        /// <param name="maxFileSizeBytes">Each file must be smaller than this limit in bytes.</param>
+        /// <param name="allowDuplicates">Whether the provider may store multiple files with identical content.</param>
         /// <param name="allowedExtensions">The permitted file extensions. An empty array permits all file names.</param>
         /// <exception cref="ArgumentOutOfRangeException">The size limit is negative.</exception>
         /// <exception cref="ArgumentNullException"><paramref name="allowedExtensions"/> is null.</exception>
-        protected FileStorage(long maxFileSizeBytes, params string[] allowedExtensions)
+        protected FileStorage(long maxFileSizeBytes, bool allowDuplicates, params string[] allowedExtensions)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(maxFileSizeBytes);
             ArgumentNullException.ThrowIfNull(allowedExtensions);
             fMaxFileSizeBytes = maxFileSizeBytes;
+            fAllowDuplicates = allowDuplicates;
             fAllowedExtensions.AddRange(allowedExtensions);
         }
 
@@ -77,6 +72,15 @@ namespace Storage.Files
             get
             {
                 return fMaxFileSizeBytes;
+            }
+        }
+
+        /// <summary>Gets whether the provider may store multiple files with identical content.</summary>
+        protected bool AllowDuplicates
+        {
+            get
+            {
+                return fAllowDuplicates;
             }
         }
 
