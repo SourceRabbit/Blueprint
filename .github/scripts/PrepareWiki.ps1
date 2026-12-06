@@ -41,6 +41,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $destinationRoot '.git')) -or $desti
 [string] $assetUrl = "https://raw.githubusercontent.com/wiki/$repository"
 [string] $sourceUrl = "https://github.com/$repository/blob/$([Uri]::EscapeDataString($sourceBranch))"
 [System.Collections.Generic.Dictionary[string, byte[]]] $preparedFiles = [System.Collections.Generic.Dictionary[string, byte[]]]::new()
+[System.Collections.Generic.Dictionary[string, string]] $wikiPagePaths = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
 
 foreach ($sourceFile in Get-ChildItem -LiteralPath $sourceRoot -File -Recurse)
 {
@@ -53,6 +54,12 @@ foreach ($sourceFile in Get-ChildItem -LiteralPath $sourceRoot -File -Recurse)
 
     if ($sourceFile.Extension -eq '.md')
     {
+        [string] $wikiPageName = [System.IO.Path]::GetFileNameWithoutExtension($destinationPath)
+        if (-not $wikiPagePaths.TryAdd($wikiPageName, $relativePath))
+        {
+            throw "Duplicate Wiki page name '${wikiPageName}': '$($wikiPagePaths[$wikiPageName])' and '$relativePath'."
+        }
+
         [string] $content = [System.IO.File]::ReadAllText($sourceFile.FullName)
         foreach ($link in [regex]::Matches($content, '\]\((?<target>[^)\r\n]+)\)'))
         {
@@ -75,12 +82,12 @@ foreach ($sourceFile in Get-ChildItem -LiteralPath $sourceRoot -File -Recurse)
                 [string] $wikiPath = [System.IO.Path]::GetRelativePath($sourceRoot, $targetPath).Replace('\', '/')
                 if ($wikiPath.EndsWith('.md', [StringComparison]::OrdinalIgnoreCase))
                 {
-                    $wikiPath = $wikiPath.Substring(0, $wikiPath.Length - 3)
-                    if ($wikiPath -ceq 'README')
+                    [string] $linkedPageName = [System.IO.Path]::GetFileNameWithoutExtension($wikiPath)
+                    if ($wikiPath -ceq 'README.md')
                     {
-                        $wikiPath = 'Home'
+                        $linkedPageName = 'Home'
                     }
-                    $convertedTarget = "$wikiUrl/$([Uri]::EscapeDataString($wikiPath).Replace('%2F', '/'))"
+                    $convertedTarget = "$wikiUrl/$([Uri]::EscapeDataString($linkedPageName))"
                 }
                 else
                 {
