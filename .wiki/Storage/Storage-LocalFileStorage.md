@@ -4,6 +4,8 @@
 
 ## Save a file
 
+The `LocalFileStorage` constructor requires an explicit `true` or `false` for `allowDuplicates`, which has no default value.
+
 This example stores a three-byte text file under `wwwroot/uploads` and prints its URL. The storage accepts files with a `.txt` extension and a size below 1024 bytes.
 
 ```csharp
