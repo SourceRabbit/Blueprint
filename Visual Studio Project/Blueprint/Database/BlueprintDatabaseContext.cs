@@ -103,7 +103,7 @@ namespace Blueprint.Database
         /// <returns>The generated entity query.</returns>
         internal IQueryable Query(Type contract)
         {
-            return (IQueryable)fQueryMethod.MakeGenericMethod(fEntityTypes.Types[contract]).Invoke(this, null)!;
+            return (IQueryable)fQueryMethod.MakeGenericMethod(fEntityTypes.ResolveType(contract)).Invoke(this, null)!;
         }
 
         /// <summary>Defines independent entity tables, per-table sequences, indexes, multilingual columns, and relationships.</summary>
@@ -123,8 +123,9 @@ namespace Blueprint.Database
             HashSet<string> tables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach ((Type contract, Type concreteType) in fEntityTypes.Types)
             {
-                EntityAttribute attribute = contract.GetCustomAttribute<EntityAttribute>()!;
-                string tableName = attribute.TableName ?? contract.Name;
+                Type mapping = global::Blueprint.Entities.BlueprintEntityTypes.FindMappingContract(contract)!;
+                EntityAttribute attribute = mapping.GetCustomAttribute<EntityAttribute>()!;
+                string tableName = attribute.TableName ?? mapping.Name;
                 if (string.IsNullOrWhiteSpace(tableName) || string.IsNullOrWhiteSpace(attribute.Schema) || !tables.Add(attribute.Schema + "." + tableName))
                 {
                     throw new InvalidOperationException($"Entity '{contract}' must have a distinct, nonempty table and schema.");
@@ -163,7 +164,7 @@ namespace Blueprint.Database
                 string sequenceName = this.GetService<ISqlGenerationHelper>().DelimitIdentifier(tableName + "_ID", attribute.Schema);
                 builder.Property<long>(nameof(BlueprintEntity.ID)).HasDefaultValueSql("NEXT VALUE FOR " + sequenceName).ValueGeneratedOnAdd();
 
-                foreach (EntityIndex index in contract.GetCustomAttributes<EntityIndex>())
+                foreach (EntityIndex index in mapping.GetCustomAttributes<EntityIndex>())
                 {
                     string[] propertyNames = index.LanguageScope switch
                     {
@@ -284,14 +285,16 @@ namespace Blueprint.Database
             }
 
             var inverseName = property.GetCustomAttribute<InversePropertyAttribute>()?.Property;
-            var candidates = global::Blueprint.Entities.BlueprintEntityTypes.GetProperties(related).Where(item => item.PropertyType != contract && global::Blueprint.Entities.BlueprintEntityTypes.GetRelatedContract(item.PropertyType) == contract && !item.IsDefined(typeof(NotMappedAttribute))).ToArray();
+            Type targetContract = fEntityTypes.ResolveContract(related);
+            PropertyInfo[] candidates = global::Blueprint.Entities.BlueprintEntityTypes.GetProperties(targetContract).Where(item => !item.IsDefined(typeof(NotMappedAttribute)) &&
+                fEntityTypes.ResolveContract(item.PropertyType) != contract && global::Blueprint.Entities.BlueprintEntityTypes.GetRelatedContract(item.PropertyType) is Type candidate && fEntityTypes.ResolveContract(candidate) == contract).ToArray();
             if (inverseName == null)
             {
                 var matching = candidates.Where(item => item.GetCustomAttribute<InversePropertyAttribute>()?.Property == property.Name).ToArray();
                 inverseName = matching.Length == 1 ? matching[0].Name : candidates.Length == 1 && candidates[0].GetCustomAttribute<InversePropertyAttribute>() == null ? candidates[0].Name : null;
             }
 
-            modelBuilder.Entity(concreteType).HasOne(fEntityTypes.Types[related], property.Name).WithMany(inverseName).HasForeignKey(keys).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity(concreteType).HasOne(fEntityTypes.ResolveType(targetContract), property.Name).WithMany(inverseName).HasForeignKey(keys).OnDelete(DeleteBehavior.Restrict);
         }
     }
 

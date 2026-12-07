@@ -57,7 +57,7 @@ namespace BlueprintManual
 
 `[Entity("CatalogItems")]` maps this contract to `dbo.CatalogItems`. The inherited `ID` becomes its primary key. `Code` and `Title` are ordinary stored properties; multilingual storage requires a `[Multilingual]` annotation.
 
-Entity classes must be public, non-sealed, have no unbound generic parameters, and expose a public or protected parameterless constructor. Each registered class must declare its own `[Entity]`; an unregistered intermediate base class does not need it. Deriving directly from `BlueprintEntity` is not sufficient: choose `BlueprintEntityDB` or `BlueprintEntityRAM`.
+Entity classes must be public, non-sealed, have no unbound generic parameters, and expose a public or protected parameterless constructor. An entity can declare `[Entity]` directly or inherit its mapping from a mapped entity class. Deriving directly from `BlueprintEntity` is not sufficient: choose `BlueprintEntityDB` or `BlueprintEntityRAM`.
 
 Mapped properties normally have public getters and setters. An abstract scalar marked `[DatabaseGenerated(DatabaseGeneratedOption.Computed)]` can expose only a public getter. Blueprint generates a private setter for materialization and cache copies. Abstract properties are implemented by the generated subclass; ordinary implemented properties retain their accessors and initializers. `[Multilingual]` properties must have overridable accessors (`abstract` or non-sealed `virtual`/`override`), because Blueprint overrides them to select the current translation. Keep mapping attributes on the effective property declaration. Inherited properties and their annotations are supported; hiding an inherited property with `new` is rejected.
 
@@ -65,7 +65,7 @@ Keep mapped accessors free of side effects: they are used during persistence, ma
 
 Class constructors run when generated instances are created, including during reads and cache copying. Keep constructors lightweight and free of external effects. The configured default language is set before the constructor runs, allowing a constructor to assign a virtual multilingual property. Implemented custom methods and computed `[NotMapped]` getters are supported; unimplemented abstract methods or events are rejected. See [Data Annotations](Entitites-DataAnnotations.md).
 
-Entity class inheritance does not introduce SQL inheritance tables or discriminator columns. Each registered contract retains its own table, columns, sequence, and relationships.
+Register the extension class to add properties to the mapped base entity's table. The mapped base supplies the table, schema, and indexes, while inherited properties and triggers remain part of the effective entity. When a base class and its extension are both registered, queries through either class use the most specific registered class. Registering two sibling extensions for the same mapping fails because they compete for the same table. Each active mapping has one table and sequence, without additional inheritance tables or discriminator columns.
 
 ## Register and create an instance
 

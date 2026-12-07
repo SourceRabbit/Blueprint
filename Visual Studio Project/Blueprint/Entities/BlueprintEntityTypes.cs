@@ -22,6 +22,7 @@ namespace Blueprint.Entities
         private static readonly object fGenerationLock = new();
         private static long fGeneratedTypeCount;
         private readonly Dictionary<Type, Type> fTypes = new();
+        private readonly Dictionary<Type, Type> fAliases = new Dictionary<Type, Type>();
         private readonly string fModelKey;
         private readonly IReadOnlyList<BlueprintLanguage> fLanguages;
 
@@ -33,7 +34,9 @@ namespace Blueprint.Entities
         {
             fLanguages = LanguageColumns.ValidateLanguages(languages).AsReadOnly();
             string languageKey = JsonSerializer.Serialize(fLanguages.OrderBy(language => language.ID));
-            Queue<Type> pending = new Queue<Type>(contracts);
+            Type[] requested = contracts.ToArray();
+            SetAliases(requested);
+            Queue<Type> pending = new Queue<Type>(requested.Select(ResolveContract));
             while (pending.TryDequeue(out Type? contract))
             {
                 if (fTypes.ContainsKey(contract))
@@ -53,11 +56,76 @@ namespace Blueprint.Entities
                     Type? related = GetRelatedContract(property.PropertyType);
                     if (related != null)
                     {
-                        pending.Enqueue(related);
+                        pending.Enqueue(ResolveContract(related));
                     }
                 }
             }
             fModelKey = languageKey + "|" + string.Join("|", fTypes.Keys.Select(type => type.AssemblyQualifiedName).OrderBy(name => name, StringComparer.Ordinal));
+        }
+
+        /// <summary>Selects one registered extension for each mapped contract and aliases its base classes.</summary>
+        /// <param name="contracts">The explicitly registered classes.</param>
+        /// <exception cref="InvalidOperationException">Two unrelated extensions use the same mapped contract.</exception>
+        private void SetAliases(IEnumerable<Type> contracts)
+        {
+            Dictionary<Type, Type> selected = new Dictionary<Type, Type>();
+            foreach (Type contract in contracts)
+            {
+                Type mapping = FindMappingContract(contract)!;
+                if (!selected.TryGetValue(mapping, out Type? current) || current.IsAssignableFrom(contract))
+                {
+                    selected[mapping] = contract;
+                }
+                else if (!contract.IsAssignableFrom(current))
+                {
+                    throw new InvalidOperationException($"Entity '{mapping}' has conflicting extensions '{current}' and '{contract}'.");
+                }
+            }
+
+            foreach ((Type mapping, Type contract) in selected)
+            {
+                for (Type? alias = contract.BaseType; alias != null && mapping.IsAssignableFrom(alias); alias = alias.BaseType)
+                {
+                    fAliases.Add(alias, contract);
+                }
+            }
+        }
+
+        /// <summary>Resolves a mapped base class to the registered extension sharing its table.</summary>
+        /// <param name="contract">The requested class.</param>
+        /// <returns>The effective entity contract.</returns>
+        internal Type ResolveContract(Type contract)
+        {
+            return fAliases.GetValueOrDefault(contract, contract);
+        }
+
+        /// <summary>Finds the generated type backing an active contract or one of its aliases.</summary>
+        /// <param name="contract">The requested entity class.</param>
+        /// <returns>The generated CLR type.</returns>
+        /// <exception cref="InvalidOperationException">The entity class is unregistered.</exception>
+        internal Type ResolveType(Type contract)
+        {
+            if (!fTypes.TryGetValue(ResolveContract(contract), out Type? type))
+            {
+                throw new InvalidOperationException($"Entity '{contract}' is not registered. Call RegisterEntities first.");
+            }
+            return type;
+        }
+
+        /// <summary>Finds the nearest class that declares the table mapping.</summary>
+        /// <param name="contract">The entity class or extension.</param>
+        /// <returns>The class declaring the table mapping, or null if none exists.</returns>
+        internal static Type? FindMappingContract(Type contract)
+        {
+            return GetHierarchy(contract).FirstOrDefault(type => type.IsDefined(typeof(EntityAttribute), false));
+        }
+
+        /// <summary>Returns the public entity class backing a generated type.</summary>
+        /// <param name="type">The entity's runtime type.</param>
+        /// <returns>The declared contract used to generate the type, or the supplied type itself.</returns>
+        internal static Type GetDeclaredContract(Type type)
+        {
+            return fGeneratedLanguageIDs.ContainsKey(type) ? type.BaseType! : type;
         }
 
         /// <summary>Selects RAM entity classes without changing the source of related DB entities.</summary>
@@ -108,9 +176,9 @@ namespace Blueprint.Entities
         /// <exception cref="ArgumentException">The type or its members cannot be implemented as an entity.</exception>
         internal static void Validate(Type contract)
         {
-            if (!contract.IsClass || contract.IsSealed || !contract.IsVisible || contract.ContainsGenericParameters || (!typeof(BlueprintEntityDB).IsAssignableFrom(contract) && !typeof(BlueprintEntityRAM).IsAssignableFrom(contract)) || contract.GetCustomAttribute<EntityAttribute>(false) == null)
+            if (!contract.IsClass || contract.IsSealed || !contract.IsVisible || contract.ContainsGenericParameters || (!typeof(BlueprintEntityDB).IsAssignableFrom(contract) && !typeof(BlueprintEntityRAM).IsAssignableFrom(contract)) || FindMappingContract(contract) == null)
             {
-                throw new ArgumentException($"'{contract}' must be a public, non-sealed class derived from BlueprintEntityDB or BlueprintEntityRAM and marked with [Entity].", nameof(contract));
+                throw new ArgumentException($"'{contract}' must be a public, non-sealed class derived from BlueprintEntityDB or BlueprintEntityRAM with an [Entity] mapping in its hierarchy.", nameof(contract));
             }
 
             ConstructorInfo? constructor = contract.GetConstructor(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null, Type.EmptyTypes, null);
@@ -120,7 +188,7 @@ namespace Blueprint.Entities
             }
 
             PropertyInfo[] properties = GetProperties(contract).ToArray();
-            HashSet<MethodInfo> implementedAccessors = new HashSet<MethodInfo>();
+            HashSet<RuntimeMethodHandle> implementedAccessors = new HashSet<RuntimeMethodHandle>();
             foreach (PropertyInfo property in properties)
             {
                 if (property.IsDefined(typeof(AutoInclude), true) && (property.IsDefined(typeof(NotMappedAttribute)) || GetRelatedContract(property.PropertyType) == null))
@@ -137,14 +205,14 @@ namespace Blueprint.Entities
                 {
                     throw new ArgumentException($"Entity property '{contract}.{property.Name}' requires valid public accessors. Getter-only properties must be implemented [NotMapped] properties or abstract database-computed scalars. Multilingual properties require an overridable getter and setter.", nameof(contract));
                 }
-                implementedAccessors.Add(getter!);
+                implementedAccessors.Add(getter!.MethodHandle);
                 if (setter != null)
                 {
-                    implementedAccessors.Add(setter);
+                    implementedAccessors.Add(setter.MethodHandle);
                 }
             }
 
-            if (contract.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance).Any(method => method.IsAbstract && !implementedAccessors.Contains(method)))
+            if (contract.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance).Any(method => method.IsAbstract && !implementedAccessors.Contains(method.MethodHandle)))
             {
                 throw new ArgumentException($"Entity '{contract}' cannot declare abstract methods or events outside its public properties.", nameof(contract));
             }

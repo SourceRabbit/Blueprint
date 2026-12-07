@@ -27,8 +27,8 @@ namespace Blueprint.Database.Sql.Triggers
         internal static SqlPreparedTriggers.Plan Build(BlueprintDatabaseContext context, ISqlGenerationHelper sql, ValueHistoryTrigger rule)
         {
             IModel model = context.GetService<IDesignTimeModel>().Model;
-            SourceColumns source = MapSource(sql, model.FindEntityType(context.EntityTypes.Types[rule.Source])!, rule.SourceValue, rule.Name);
-            HistoryColumns history = MapHistory(sql, source, model.FindEntityType(context.EntityTypes.Types[rule.History])!, rule);
+            SourceColumns source = MapSource(sql, model.FindEntityType(context.EntityTypes.ResolveType(rule.Source))!, rule.SourceValue, rule.Name);
+            HistoryColumns history = MapHistory(sql, source, model.FindEntityType(context.EntityTypes.ResolveType(rule.History))!, rule);
             string triggerName = sql.DelimitIdentifier(rule.Name, source.Table.Schema);
             string operations = BuildHistoryWrite(history);
             string availableDays = string.Empty;

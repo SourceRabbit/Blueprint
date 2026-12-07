@@ -232,7 +232,7 @@ namespace Blueprint.Database.Sql
         /// <returns>The cached table, or null when SQL is required.</returns>
         internal override RAMCachedTable? GetCachedTable(Type contract, BlueprintDatabaseContext context)
         {
-            return fRAMCache?.GetTable(contract, context);
+            return fRAMCache?.GetTable(context.EntityTypes.ResolveContract(contract), context);
         }
 
         /// <summary>Refreshes invalidated or expired snapshots before executing a supported RAM query.</summary>

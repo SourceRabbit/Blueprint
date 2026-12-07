@@ -93,10 +93,11 @@ namespace Blueprint.Tests.Entities
                         Assert(stored.Title == "French", "Refreshes must preserve previously returned independent objects.");
                         database.RegisterEntities(typeof(ClassRecord));
                         Assert(ClassRecord.SingleOrDefault(item => item.ID == record.ID)!.Title == "External default", "Schema resynchronization must retain stored data and translations.");
-                        Assert(ClassRecord.Delete(item => item.ID == record.ID) == 1 && !ClassRecord.Any(), "Predicate deletes must persist in SQL and invalidate RAM.");
+                        AssertClassExtension(database, record.ID);
+                        Assert(ExtendedClassRecord.Delete(item => item.ID == record.ID) == 1 && !ClassRecord.Any(), "Predicate deletes must persist in SQL and invalidate RAM.");
                         using (SqlCommand command = connection.CreateCommand())
                         {
-                            command.CommandText = $"SELECT COUNT(*) FROM [{databaseName}].sys.tables;";
+                            command.CommandText = $"SELECT COUNT(*) FROM [{databaseName}].sys.tables WHERE name <> N'blueprint_database_locks';";
                             Assert(Convert.ToInt32(command.ExecuteScalar()) == 3, "The shared base classes must not create additional SQL tables.");
                         }
                     }
@@ -112,6 +113,20 @@ namespace Blueprint.Tests.Entities
                 }
             }
             Console.WriteLine($"Entity class persistence checks passed: {getAssertionCount()} assertions.");
+        }
+
+        /// <summary>Extends a populated table and reads its existing and extended properties through both contracts.</summary>
+        /// <param name="database">The temporary database containing the original model.</param>
+        /// <param name="recordID">The persisted record from the original contract.</param>
+        private void AssertClassExtension(BlueprintDatabase database, long recordID)
+        {
+            database.RegisterEntities(typeof(ExtendedClassRecord));
+            ExtendedClassRecord extended = ExtendedClassRecord.Where(record => record.ID == recordID).Single();
+            Assert(extended.ExtensionNote == null && extended.Group!.Name == "External group", "An extension must preserve existing rows and relationships.");
+            extended.ExtensionNote = "Additional data";
+            Assert(ExtendedClassRecord.Update(extended) == 1, "The added column must be writable through the extension.");
+            Assert(ClassRecord.SingleOrDefault(record => record.ID == recordID) is ExtendedClassRecord { ExtensionNote: "Additional data" }, "The base API must resolve to the active extension.");
+            Assert(ExtendedClassRecord.FromJson(extended.ToJson()).ExtensionNote == "Additional data", "JSON must preserve the extension properties.");
         }
 
         /// <summary>Ελέγχει μαζικές ενημερώσεις με rowversion και rollback όταν μία γραμμή άλλαξε ή διαγράφηκε.</summary>
@@ -219,6 +234,12 @@ namespace Blueprint.Tests.Entities
             Assert(first.ID == 0 && second.ID == 0 && firstChild.ID == 0 && secondChild.ID == 0 && firstChild.GroupID == null && secondChild.GroupID == null, "Rollback must restore all generated keys.");
             Assert(firstChild.Version.Length == 0 && secondChild.Version.Length == 0 && !ClassGroup.Any() && !ClassRecord.Any(), "Rollback must restore rowversions and leave both tables empty.");
         }
+    }
+
+    /// <summary>Adds an optional property to the existing class-record table.</summary>
+    public abstract class ExtendedClassRecord : ClassRecord
+    {
+        public abstract string? ExtensionNote { get; set; }
     }
 
     /// <summary>Ορίζει concrete SQL entity χωρίς εξάρτηση από RAM-cached σχέσεις.</summary>

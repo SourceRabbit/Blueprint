@@ -106,10 +106,10 @@ namespace Blueprint.Entities
         /// <exception cref="InvalidOperationException">The contract is missing or cannot be represented in the multilingual JSON format.</exception>
         private EntityJsonFields(Type type)
         {
-            Type contract = type;
-            while (!contract.IsDefined(typeof(EntityAttribute), false))
+            Type contract = BlueprintEntityTypes.GetDeclaredContract(type);
+            if (BlueprintEntityTypes.FindMappingContract(contract) == null)
             {
-                contract = contract.BaseType ?? throw new InvalidOperationException("Missing [Entity] contract.");
+                throw new InvalidOperationException("Missing [Entity] contract.");
             }
 
             PropertyInfo[] mapped = BlueprintEntityTypes.GetProperties(contract)

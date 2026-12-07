@@ -20,7 +20,7 @@ namespace Blueprint.Database.Sql.Triggers
         /// <returns>The definitions and the single backfill statement for this formula.</returns>
         internal static SqlPreparedTriggers.Plan Build(BlueprintDatabaseContext context, ISqlGenerationHelper sql, ValueFormula rule)
         {
-            IEntityType entity = context.Model.FindEntityType(context.EntityTypes.Types[rule.Entity])!;
+            IEntityType entity = context.Model.FindEntityType(context.EntityTypes.ResolveType(rule.Entity))!;
             StoreObjectIdentifier table = StoreObjectIdentifier.Table(entity.GetTableName()!, entity.GetSchema());
             string owner = sql.DelimitIdentifier(table.Name, table.Schema);
             IProperty? target = entity.FindProperty(rule.Target);

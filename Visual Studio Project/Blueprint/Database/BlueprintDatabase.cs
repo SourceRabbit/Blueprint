@@ -326,7 +326,7 @@ namespace Blueprint.Database
         /// <exception cref="InvalidOperationException">The entity must be registered and initialized.</exception>
         internal static Type ResolveType<TEntity>(BlueprintDatabaseContext context) where TEntity : BlueprintEntity
         {
-            return context.EntityTypes.Types.TryGetValue(typeof(TEntity), out Type? type) ? type : throw new InvalidOperationException($"Entity '{typeof(TEntity)}' is not registered. Call RegisterEntities first.");
+            return context.EntityTypes.ResolveType(typeof(TEntity));
         }
 
         /// <summary>Initializes the schema and publishes a pool of the configured size sharing the same entity model.</summary>
