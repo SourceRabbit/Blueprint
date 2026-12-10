@@ -1,8 +1,5 @@
-using Blueprint.Database;
-using Blueprint.Database.Sql;
 using Blueprint.Entities;
 using Blueprint.Fundamentals;
-using Microsoft.Data.SqlClient;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.ExceptionServices;
@@ -14,9 +11,6 @@ namespace Blueprint.Tests.Performance
     /// </summary>
     public sealed class BlueprintTest_Performance : BlueprintTest
     {
-        private const string DATABASE_NAME_PREFIX = "BlueprintPerformanceTest";
-        private BlueprintDatabase fDatabaseToUseForThisTest = null!;
-
         private const int PRODUCT_COUNT = 100_000;
         private const long ENGLISH_LANGUAGE_ID = 1;
         private const long GREEK_LANGUAGE_ID = 2;
@@ -45,51 +39,48 @@ namespace Blueprint.Tests.Performance
         }
 
         /// <summary>
-        /// Creates a temporary database, inserts each product separately, and deletes the database.
+        /// Clears the performance test database before setup and after inserting the products.
         /// </summary>
         /// <returns>The time spent preparing and inserting products, in milliseconds.</returns>
-        /// <exception cref="SqlException">The temporary database cannot be created or deleted.</exception>
+        /// <exception cref="Microsoft.Data.SqlClient.SqlException">The temporary database cannot be created or deleted.</exception>
         /// <exception cref="AggregateException">Both the test and database deletion fail.</exception>
         public override long Run()
         {
-            string databaseName = $"{DATABASE_NAME_PREFIX}_{Guid.NewGuid():N}";
-            string? cleanupConnectionString = null;
-            long elapsedMilliseconds = 0;
+            DeleteDB();
+            List<Type> entityTypes = new List<Type> { typeof(Product) };
+            List<BlueprintLanguage> languages = new List<BlueprintLanguage>
+            {
+                new BlueprintLanguage(ENGLISH_LANGUAGE_ID, string.Empty),
+                new BlueprintLanguage(GREEK_LANGUAGE_ID, "GR")
+            };
+            InitializeDB(entityTypes, languages);
+
             Exception? testFailure = null;
+            Stopwatch stopwatch = Stopwatch.StartNew();
             try
             {
-                InitializeDB(databaseName, out cleanupConnectionString);
-                using (BlueprintDatabase database = fDatabaseToUseForThisTest)
+                for (int number = 1; number <= PRODUCT_COUNT; number++)
                 {
-                    Stopwatch stopwatch = Stopwatch.StartNew();
-                    for (int number = 1; number <= PRODUCT_COUNT; number++)
+                    Product product = CreateProduct(number);
+                    if (Product.Insert(product) != 1)
                     {
-                        Product product = CreateProduct(number);
-                        if (Product.Insert(product) != 1)
-                        {
-                            throw new InvalidOperationException($"Product {number} was not inserted.");
-                        }
+                        throw new InvalidOperationException($"Product {number} was not inserted.");
                     }
-                    stopwatch.Stop();
-                    elapsedMilliseconds = stopwatch.ElapsedMilliseconds;
                 }
             }
             catch (Exception exception)
             {
                 testFailure = exception;
             }
-            fDatabaseToUseForThisTest = null!;
+            stopwatch.Stop();
 
-            if (cleanupConnectionString != null)
+            try
             {
-                try
-                {
-                    DeleteDB(databaseName, cleanupConnectionString);
-                }
-                catch (Exception cleanupFailure) when (testFailure != null)
-                {
-                    throw new AggregateException($"The test failed and database '{databaseName}' could not be deleted.", testFailure, cleanupFailure);
-                }
+                DeleteDB();
+            }
+            catch (Exception cleanupFailure) when (testFailure != null)
+            {
+                throw new AggregateException("The test and database deletion both failed.", testFailure, cleanupFailure);
             }
 
             if (testFailure != null)
@@ -97,80 +88,7 @@ namespace Blueprint.Tests.Performance
                 ExceptionDispatchInfo.Throw(testFailure);
             }
 
-            return elapsedMilliseconds;
-        }
-
-        /// <summary>
-        /// Creates the temporary database and registers its product entity.
-        /// </summary>
-        /// <param name="databaseName">The unique database name for this run.</param>
-        /// <param name="cleanupConnectionString">The master connection string, set after this run creates the database.</param>
-        /// <exception cref="SqlException">Database creation or entity registration fails.</exception>
-        private void InitializeDB(string databaseName, out string? cleanupConnectionString)
-        {
-            cleanupConnectionString = null;
-            SqlConnectionStringBuilder masterConnection = new SqlConnectionStringBuilder(ConnectionString)
-            {
-                InitialCatalog = "master",
-                Enlist = false
-            };
-            if (string.IsNullOrWhiteSpace(masterConnection.DataSource) || !string.IsNullOrEmpty(masterConnection.AttachDBFilename))
-            {
-                throw new ArgumentException("Specify Server without AttachDBFilename.", nameof(ConnectionString));
-            }
-
-            List<BlueprintLanguage> languages = new List<BlueprintLanguage>
-            {
-                new BlueprintLanguage(ENGLISH_LANGUAGE_ID, string.Empty),
-                new BlueprintLanguage(GREEK_LANGUAGE_ID, "GR")
-            };
-
-            // A successful CREATE establishes ownership even if model initialization fails later.
-            string masterConnectionString = masterConnection.ConnectionString;
-            ExecuteDatabaseCommand(masterConnectionString, $"CREATE DATABASE [{databaseName}];");
-            cleanupConnectionString = masterConnectionString;
-
-            fDatabaseToUseForThisTest = new SqlDatabase(databaseName, ConnectionString, languages);
-            try
-            {
-                fDatabaseToUseForThisTest.RegisterEntities(typeof(Product));
-            }
-            catch
-            {
-                fDatabaseToUseForThisTest.Dispose();
-                throw;
-            }
-        }
-
-        /// <summary>
-        /// Deletes the database created for this run after the Blueprint instance has been disposed.
-        /// </summary>
-        /// <param name="databaseName">The temporary database to delete.</param>
-        /// <param name="connectionString">The connection string for the master database.</param>
-        /// <exception cref="SqlException">The database cannot be deleted.</exception>
-        private static void DeleteDB(string databaseName, string connectionString)
-        {
-            ExecuteDatabaseCommand(connectionString,
-                $"ALTER DATABASE [{databaseName}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{databaseName}];");
-        }
-
-        /// <summary>
-        /// Executes a database lifecycle command from the master database.
-        /// </summary>
-        /// <param name="connectionString">The connection string for the master database.</param>
-        /// <param name="commandText">The SQL command to execute.</param>
-        /// <exception cref="SqlException">Opening the connection or executing the command fails.</exception>
-        private static void ExecuteDatabaseCommand(string connectionString, string commandText)
-        {
-            using (SqlConnection connection = new SqlConnection(connectionString))
-            {
-                connection.Open();
-                using (SqlCommand command = connection.CreateCommand())
-                {
-                    command.CommandText = commandText;
-                    command.ExecuteNonQuery();
-                }
-            }
+            return stopwatch.ElapsedMilliseconds;
         }
 
         /// <summary>

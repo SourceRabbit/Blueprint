@@ -12,21 +12,22 @@ The selected tests run one at a time in the order shown. **Results** displays ea
 
 ## Test lifecycle
 
-Every test must define `InitializeDB`, `Run()`, and `DeleteDB`. The `public override long Run()` method coordinates the test.
+Each test implements `public override long Run()` and uses the database lifecycle methods provided by `BlueprintTest`.
 
-1. Call `InitializeDB` to create a temporary database with a unique name. Store the database in the test's private `BlueprintDatabase fDatabaseToUseForThisTest` field and register the entities the test needs.
-2. Start timing after `InitializeDB` completes. Execute the test workload, then stop timing and save the elapsed milliseconds.
-3. Release the database resources and call `DeleteDB` at the end of `Run()` to drop the temporary database. If initialization or the workload fails after the database was created, still attempt to delete it. Report any cleanup failure.
+1. Call `DeleteDB()` before initialization to remove the fixed test database if it exists.
+2. Call `InitializeDB(List<Type> entityTypes, List<BlueprintLanguage> languages)`. The base class creates the database, stores it in the private `BlueprintDatabase fDatabaseToUseForThisTest` field, and registers the supplied entities. If initialization fails after creating the database, the base class attempts to delete it.
+3. Start timing after `InitializeDB` completes. Execute the test workload, then stop timing.
+4. Call `DeleteDB()` again, including when the workload fails. The base class releases the database resources and drops the test database. Report any cleanup failure.
 
 On success, `Run()` returns the measured duration as a `long`. Database initialization and deletion are outside the measured interval.
 
 ## Performance Test
 
-`BlueprintTest_Performance` creates a database named `BlueprintPerformanceTest_<guid>` on the SQL Server specified in the connection string. It prepares and inserts 100,000 numbered products. Each product is inserted through a separate call to `Product.Insert(product)`, without a shared SQL transaction. [Performance test source](../../Visual%20Studio%20Project/Blueprint.Tests/Performance/BlueprintTest_Performance.cs)
+`BlueprintTest_Performance` uses the database `BlueprintPerformanceTest` on the SQL Server specified in the connection string. It drops that database if it exists, recreates it, and prepares and inserts 100,000 numbered products. Each product is inserted through a separate call to `Product.Insert(product)`, without a shared SQL transaction. [Performance test source](../../Visual%20Studio%20Project/Blueprint.Tests/Performance/BlueprintTest_Performance.cs)
 
 The title and short description use the same numbered text in each language, such as `Product 1` in English and `Προϊον 1` in Greek. Both languages use the same full description. Each product has a price of `20.75`, VAT of `24%`, a price with VAT of `25.73`, and an insertion timestamp in UTC.
 
-The reported time covers product preparation and insertion. The temporary database is deleted at the end of the run.
+The reported time covers product preparation and insertion. The runner reserves the database for one run at a time and deletes it at the end.
 
 ## Add a test
 
