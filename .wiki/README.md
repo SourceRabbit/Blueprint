@@ -91,6 +91,12 @@ This manual describes the consumer API available in this repository. Examples ta
 
 <sub>[Full index](SystemMetricsReporter/SystemMetricsReporter.md)</sub>
 
+## Blueprint Tests
+
+- [Blueprint Tests](Tests/Tests.md) explains how to run tests, how they manage temporary databases, and how to register a new test.
+
+<sub>[Full index](Tests/Tests-Index.md)</sub>
+
 ## Help
 
 - [Troubleshooting](Troubleshooting.md): identify common configuration, mapping, query, and transaction problems.

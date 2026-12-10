@@ -2,7 +2,7 @@
 
 An entity is a public, non-sealed class that derives from `BlueprintEntityDB` or `BlueprintEntityRAM` in `Blueprint.Entities` and has an `[Entity]` annotation. Blueprint generates a concrete subclass when the contract is registered.
 
-This guide follows [EntitiesTutorial](../../Visual%20Studio%20Project/Blueprint.Tests/Tutorial1/EntitiesTutorial.cs): create a website user, add one iPhone to the user's basket, and complete checkout. Checkout saves an order and its items, reduces product stock, and clears the purchased basket in one database transaction.
+This guide shows how to create a website user, add one iPhone to the user's basket, and complete checkout. Checkout saves an order and its items, reduces product stock, and clears the purchased basket in one database transaction.
 
 Before writing code, read [Contributing](../Contributing/Contributing.md). Use [Getting Started](../GettingStarted.md) to reference Blueprint from a .NET 10 application using C# 14. Database setup and connection settings are explained in [SQL Server](Database-SqlDatabase.md).
 
