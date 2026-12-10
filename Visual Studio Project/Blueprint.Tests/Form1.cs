@@ -8,7 +8,7 @@ namespace Blueprint.Tests
     {
         private static readonly (string Title, string Description, Func<string, BlueprintTest> Create)[] fTests =
         [
-            ("Performance Test", "Inserts 100,000 products one at a time, and drops the database.",
+            ("Product Insert Test", "Inserts 100,000 products one at a time, and drops the database.",
                 delegate(string connectionString)
                 {
                     return new BlueprintTest_InsertEntitiesPerformance(connectionString);
