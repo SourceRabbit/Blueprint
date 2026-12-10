@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 
-namespace Blueprint.Tests.Performance
+namespace Blueprint.Tests.InsertEntitiesPerformance
 {
     /// <summary>
     /// Defines the product data used by the performance test.

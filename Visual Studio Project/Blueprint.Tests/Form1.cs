@@ -1,4 +1,6 @@
-using Blueprint.Tests.Performance;
+using Blueprint.Tests.DeleteEntitiesPerformance;
+using Blueprint.Tests.InsertEntitiesPerformance;
+using Blueprint.Tests.UpdateEntitiesPerformance;
 
 namespace Blueprint.Tests
 {
@@ -9,7 +11,17 @@ namespace Blueprint.Tests
             ("Performance Test", "Inserts 100,000 products one at a time, and drops the database.",
                 delegate(string connectionString)
                 {
-                    return new BlueprintTest_Performance(connectionString);
+                    return new BlueprintTest_InsertEntitiesPerformance(connectionString);
+                }),
+            ("Product Update Test", "Inserts 50,000 products one at a time, then updates their prices and descriptions.",
+                delegate(string connectionString)
+                {
+                    return new BlueprintTest_UpdateEntitiesPerformance(connectionString);
+                }),
+            ("Product Delete Test", "Inserts 50,000 products one at a time, then deletes them one at a time.",
+                delegate(string connectionString)
+                {
+                    return new BlueprintTest_DeleteEntitiesPerformance(connectionString);
                 })
         ];
         private bool fTestsRunning;

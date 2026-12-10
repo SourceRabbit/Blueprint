@@ -4,12 +4,12 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.ExceptionServices;
 
-namespace Blueprint.Tests.Performance
+namespace Blueprint.Tests.InsertEntitiesPerformance
 {
     /// <summary>
     /// Measures the time needed to insert demo products one at a time.
     /// </summary>
-    public sealed class BlueprintTest_Performance : BlueprintTest
+    public sealed class BlueprintTest_InsertEntitiesPerformance : BlueprintTest
     {
         private const int PRODUCT_COUNT = 100_000;
         private const long ENGLISH_LANGUAGE_ID = 1;
@@ -34,7 +34,7 @@ namespace Blueprint.Tests.Performance
         /// Creates the product insertion test.
         /// </summary>
         /// <param name="connectionString">The connection string for the demo SQL Server.</param>
-        public BlueprintTest_Performance(string connectionString) : base(connectionString)
+        public BlueprintTest_InsertEntitiesPerformance(string connectionString) : base(connectionString)
         {
         }
 
@@ -118,6 +118,17 @@ namespace Blueprint.Tests.Performance
             product.PriceWithVAT = 25.73m;
             product.DateTimeInsertedUTC = DateTime.UtcNow;
             return product;
+        }
+
+        /// <summary>
+        /// Gets the database dedicated to the product insertion test.
+        /// </summary>
+        protected override string DatabaseName
+        {
+            get
+            {
+                return "BlueprintPerformanceTest";
+            }
         }
     }
 }
