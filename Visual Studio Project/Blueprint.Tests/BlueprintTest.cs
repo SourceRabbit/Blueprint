@@ -10,10 +10,10 @@ namespace Blueprint.Tests
     /// </summary>
     public abstract class BlueprintTest
     {
-        private const string DATABASE_NAME = "BlueprintPerformanceTest";
+        private static readonly string[] fSystemDatabaseNames = ["master", "model", "msdb", "tempdb"];
         private readonly string fConnectionString;
         private BlueprintDatabase fDatabaseToUseForThisTest = null!;
-        private SqlConnection? fMasterConnection;
+        private (SqlConnection MasterConnection, string DatabaseName)? fDatabaseSession;
 
         /// <summary>
         /// Initializes the test with its database connection string.
@@ -43,17 +43,19 @@ namespace Blueprint.Tests
         {
             ArgumentNullException.ThrowIfNull(entityTypes);
             ArgumentNullException.ThrowIfNull(languages);
-            if (fMasterConnection != null)
+            if (fDatabaseSession != null)
             {
                 throw new InvalidOperationException("The test database is already initialized.");
             }
 
+            string databaseName = GetValidatedDatabaseName();
+            string databaseIdentifier = GetDatabaseIdentifier(databaseName);
             SqlConnection masterConnection = new SqlConnection(GetMasterConnectionString());
             try
             {
                 masterConnection.Open();
-                AcquireDatabaseLock(masterConnection);
-                ExecuteDatabaseCommand(masterConnection, $"CREATE DATABASE [{DATABASE_NAME}];");
+                AcquireDatabaseLock(masterConnection, databaseName);
+                ExecuteDatabaseCommand(masterConnection, $"CREATE DATABASE {databaseIdentifier};");
             }
             catch
             {
@@ -61,10 +63,10 @@ namespace Blueprint.Tests
                 throw;
             }
 
-            fMasterConnection = masterConnection;
+            fDatabaseSession = (masterConnection, databaseName);
             try
             {
-                fDatabaseToUseForThisTest = new SqlDatabase(DATABASE_NAME, ConnectionString, languages);
+                fDatabaseToUseForThisTest = new SqlDatabase(databaseName, ConnectionString, languages);
                 fDatabaseToUseForThisTest.RegisterEntities(entityTypes);
             }
             catch (Exception initializationFailure)
@@ -87,28 +89,58 @@ namespace Blueprint.Tests
         /// <exception cref="SqlException">The database cannot be reserved or deleted.</exception>
         protected void DeleteDB()
         {
-            SqlConnection? activeMasterConnection = fMasterConnection;
-            using (SqlConnection masterConnection = activeMasterConnection ?? new SqlConnection(GetMasterConnectionString()))
+            (SqlConnection MasterConnection, string DatabaseName)? activeSession = fDatabaseSession;
+            string databaseName = activeSession?.DatabaseName ?? GetValidatedDatabaseName();
+            string databaseIdentifier = GetDatabaseIdentifier(databaseName);
+            using (SqlConnection masterConnection = activeSession?.MasterConnection ?? new SqlConnection(GetMasterConnectionString()))
             {
-                if (activeMasterConnection == null)
+                if (activeSession == null)
                 {
                     masterConnection.Open();
-                    AcquireDatabaseLock(masterConnection);
+                    AcquireDatabaseLock(masterConnection, databaseName);
                 }
 
-                fMasterConnection = null;
+                fDatabaseSession = null;
                 BlueprintDatabase database = fDatabaseToUseForThisTest;
                 fDatabaseToUseForThisTest = null!;
                 database?.Dispose();
 
                 ExecuteDatabaseCommand(masterConnection, $"""
-                    IF DB_ID(N'{DATABASE_NAME}') IS NOT NULL
+                    IF DB_ID(@databaseName) IS NOT NULL
                     BEGIN
-                        ALTER DATABASE [{DATABASE_NAME}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
-                        DROP DATABASE [{DATABASE_NAME}];
+                        ALTER DATABASE {databaseIdentifier} SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+                        DROP DATABASE {databaseIdentifier};
                     END;
-                    """);
+                    """, new SqlParameter("@databaseName", databaseName));
             }
+        }
+
+        /// <summary>
+        /// Validates the test database name before issuing a lifecycle command.
+        /// </summary>
+        /// <returns>The configured database name.</returns>
+        /// <exception cref="ArgumentException">The name is invalid or identifies a system database.</exception>
+        private string GetValidatedDatabaseName()
+        {
+            string databaseName = DatabaseName;
+            ArgumentException.ThrowIfNullOrWhiteSpace(databaseName);
+            if (databaseName.Length > 128 || databaseName != databaseName.Trim() || databaseName.Any(char.IsControl) ||
+                fSystemDatabaseNames.Contains(databaseName, StringComparer.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException("Specify a valid test database name outside the SQL Server system databases.", nameof(DatabaseName));
+            }
+
+            return databaseName;
+        }
+
+        /// <summary>
+        /// Quotes a database name for use as a SQL Server identifier.
+        /// </summary>
+        /// <param name="databaseName">The database name to quote.</param>
+        /// <returns>The quoted database identifier.</returns>
+        private static string GetDatabaseIdentifier(string databaseName)
+        {
+            return "[" + databaseName.Replace("]", "]]") + "]";
         }
 
         /// <summary>
@@ -137,16 +169,17 @@ namespace Blueprint.Tests
         /// Acquires an exclusive test database lock for the current master session.
         /// </summary>
         /// <param name="masterConnection">The open session in the master database.</param>
+        /// <param name="databaseName">The test database to reserve.</param>
         /// <exception cref="SqlException">The database lock cannot be acquired.</exception>
-        private static void AcquireDatabaseLock(SqlConnection masterConnection)
+        private static void AcquireDatabaseLock(SqlConnection masterConnection, string databaseName)
         {
-            ExecuteDatabaseCommand(masterConnection, $"""
+            ExecuteDatabaseCommand(masterConnection, """
                 DECLARE @result int;
                 EXEC @result = sys.sp_getapplock
-                    @Resource = N'Blueprint.Tests.{DATABASE_NAME}', @LockMode = N'Exclusive',
+                    @Resource = @resource, @LockMode = N'Exclusive',
                     @LockOwner = N'Session', @LockTimeout = 0;
                 IF @result < 0 THROW 51000, 'Could not reserve the test database.', 1;
-                """);
+                """, new SqlParameter("@resource", "Blueprint.Tests." + databaseName.ToUpperInvariant()));
         }
 
         /// <summary>
@@ -154,15 +187,25 @@ namespace Blueprint.Tests
         /// </summary>
         /// <param name="masterConnection">The open session in the master database.</param>
         /// <param name="commandText">The SQL command to execute.</param>
+        /// <param name="parameter">An optional value for the SQL command.</param>
         /// <exception cref="SqlException">The command fails.</exception>
-        private static void ExecuteDatabaseCommand(SqlConnection masterConnection, string commandText)
+        private static void ExecuteDatabaseCommand(SqlConnection masterConnection, string commandText, SqlParameter? parameter = null)
         {
             using (SqlCommand command = masterConnection.CreateCommand())
             {
                 command.CommandText = commandText;
+                if (parameter != null)
+                {
+                    command.Parameters.Add(parameter);
+                }
                 command.ExecuteNonQuery();
             }
         }
+
+        /// <summary>
+        /// Gets the fixed name of the database dedicated to this test.
+        /// </summary>
+        protected abstract string DatabaseName { get; }
 
         /// <summary>
         /// Gets the connection string supplied by the runner.
