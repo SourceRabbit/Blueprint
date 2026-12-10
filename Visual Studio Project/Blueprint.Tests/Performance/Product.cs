@@ -1,6 +1,8 @@
 using Blueprint.Entities;
 using Blueprint.Entities.Annotations;
 using Microsoft.EntityFrameworkCore;
+using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
 
 namespace Blueprint.Tests.Performance
 {
@@ -10,10 +12,10 @@ namespace Blueprint.Tests.Performance
     [Entity("Products")]
     public abstract class Product : BlueprintEntityDB
     {
-        [Multilingual]
+        [Multilingual, MaxLength(64)]
         public abstract string Title { get; set; }
 
-        [Multilingual]
+        [Multilingual, MaxLength(128)]
         public abstract string ShortDescription { get; set; }
 
         [Multilingual]
@@ -27,6 +29,7 @@ namespace Blueprint.Tests.Performance
         [Precision(18, 2)]
         public abstract decimal PriceWithVAT { get; set; }
 
+        [Column(TypeName = "datetime2(0)")]
         public abstract DateTime DateTimeInsertedUTC { get; set; }
     }
 }
