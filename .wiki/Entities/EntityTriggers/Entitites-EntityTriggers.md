@@ -13,6 +13,7 @@ Declare a trigger in C# when a stored value must stay in sync with other rows or
   - [PreparedTrigger_MaintainValueHistory](PreparedTriggers/PreparedTrigger_MaintainValueHistory.md) records daily changes to a stored value.
   - [PreparedTrigger_MaintainParentMinimum](PreparedTriggers/PreparedTrigger_MaintainParentMinimum.md) stores the minimum of dated child values on the parent.
   - [PreparedTrigger_MaintainFirstValue](PreparedTriggers/PreparedTrigger_MaintainFirstValue.md) copies a value from the first child row in sort order.
+  - [PreparedTrigger_MaintainDefaultForeignKey](PreparedTriggers/PreparedTrigger_MaintainDefaultForeignKey.md) preserves a valid selection and replaces it when its assignment disappears.
 
 ## BlueprintEntityTrigger
 
@@ -48,7 +49,7 @@ The `Blueprint.Entities.Triggers.PreparedTriggers` namespace contains the built-
 
 ### Registration and existing rows
 
-Registration creates missing triggers. The count, first-value, hierarchy-level, calculated-value and parent minimum rules also populate existing rows when they install. The value-history rule begins recording with the first qualifying change after installation. Prepared triggers also support explicit `Install(database)` calls for registered entities. Manage any trigger already present in the database with an explicit SQL migration when its definition needs to change. [Schema Synchronization](../../Database/Database-SchemaSynchronization.md)
+Registration creates missing triggers. The count, first-value, default foreign key, hierarchy-level, calculated-value and parent minimum rules also populate existing rows when they install. The value-history rule begins recording with the first qualifying change after installation. Prepared triggers also support explicit `Install(database)` calls for registered entities. Manage any trigger already present in the database with an explicit SQL migration when its definition needs to change. [Schema Synchronization](../../Database/Database-SchemaSynchronization.md)
 
 ## Related topics
 

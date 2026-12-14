@@ -22,7 +22,7 @@ This manual describes the consumer API available in this repository. Examples ta
 - [Data Annotations](Entities/Entitites-DataAnnotations.md): configure fields, indexes, generated values, and concurrency tokens.
   - [Relationships](Entities/Entitites-Relationships.md): define foreign keys, reference properties, inverse collections, and automatic loading.
   - [Multilingual Properties](Entities/Entitites-MultilingualEntities.md): configure languages and read or update translations.
-- [Entity Triggers](Entities/EntityTriggers/Entitites-EntityTriggers.md) shows how to declare and install prepared triggers.
+- [Entity Triggers](Entities/EntityTriggers/Entitites-EntityTriggers.md) shows how to declare and install prepared triggers, including [default foreign keys](Entities/EntityTriggers/PreparedTriggers/PreparedTrigger_MaintainDefaultForeignKey.md).
 
 <sub>[Full index](Entities/Entities.md)</sub>
 

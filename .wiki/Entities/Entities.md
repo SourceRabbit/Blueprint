@@ -120,6 +120,11 @@
     - [PreparedTrigger_MaintainValueHistory](EntityTriggers/PreparedTriggers/PreparedTrigger_MaintainValueHistory.md) records daily changes to a stored value.
     - [PreparedTrigger_MaintainParentMinimum](EntityTriggers/PreparedTriggers/PreparedTrigger_MaintainParentMinimum.md) stores the minimum of dated child values on the parent.
     - [PreparedTrigger_MaintainFirstValue](EntityTriggers/PreparedTriggers/PreparedTrigger_MaintainFirstValue.md) copies a value from the first child row in sort order.
+    - [PreparedTrigger_MaintainDefaultForeignKey](EntityTriggers/PreparedTriggers/PreparedTrigger_MaintainDefaultForeignKey.md) preserves a valid selection and replaces it when its assignment disappears.
+      - [Declare the rule](EntityTriggers/PreparedTriggers/PreparedTrigger_MaintainDefaultForeignKey.md#declare-the-rule)
+      - [Constructor parameters](EntityTriggers/PreparedTriggers/PreparedTrigger_MaintainDefaultForeignKey.md#constructor-parameters)
+      - [Selection and installation](EntityTriggers/PreparedTriggers/PreparedTrigger_MaintainDefaultForeignKey.md#selection-and-installation)
+      - [Related topics](EntityTriggers/PreparedTriggers/PreparedTrigger_MaintainDefaultForeignKey.md#related-topics)
     - [Registration and existing rows](EntityTriggers/Entitites-EntityTriggers.md#registration-and-existing-rows)
   - [Related topics](EntityTriggers/Entitites-EntityTriggers.md#related-topics)
 

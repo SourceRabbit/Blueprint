@@ -1,3 +1,4 @@
+using Blueprint.Tests.DefaultForeignKey;
 using Blueprint.Tests.DeleteEntitiesPerformance;
 using Blueprint.Tests.InsertEntitiesPerformance;
 using Blueprint.Tests.UpdateEntitiesPerformance;
@@ -22,6 +23,11 @@ namespace Blueprint.Tests
                 delegate(string connectionString)
                 {
                     return new BlueprintTest_DeleteEntitiesPerformance(connectionString);
+                }),
+            ("Default Foreign Key Test", "Checks backfill, manual selection and replacement after assignment changes.",
+                delegate(string connectionString)
+                {
+                    return new BlueprintTest_DefaultForeignKey(connectionString);
                 })
         ];
         private bool fTestsRunning;
