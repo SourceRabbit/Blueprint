@@ -1,165 +1,98 @@
-// Copyright (c) 2026 Nikolaos Siatras
-// SPDX-License-Identifier: MIT
-
-using System.Data;
-using System.Text;
-using Snapshot = Blueprint.Sessions.Stores.AbstractSessionStore.Snapshot;
-
-namespace Blueprint.Sessions
+﻿namespace Blueprint.Sessions
 {
     /// <summary>
-    /// Holds the typed values of one session. Each caller edits its own copy and explicitly saves it.
+    /// Holds a private working copy of a session. Only an explicit commit publishes edits.
     /// </summary>
-    public sealed class BlueprintSession
+    /// <remarks>
+    /// Use one instance per editing scope. Dispose never saves changes or destroys the stored session.
+    /// Finish a commit before editing or leaving the scope.
+    /// </remarks>
+    public sealed class BlueprintSession : IDisposable
     {
-        private const byte FORMAT_VERSION = 1;
-        private static readonly UTF8Encoding fEncoding = new UTF8Encoding(false, true);
-        private readonly BlueprintSessionSector fSector;
-        private readonly string fID;
-        private readonly TimeProvider fClock;
-        private readonly Dictionary<string, object> fValues = new Dictionary<string, object>(StringComparer.Ordinal);
-        private Snapshot fSnapshot;
+        private readonly string fSessionID;
+        private readonly DateTime fCreatedAtUTC;
+        private readonly CommitHandler fCommit;
+        private readonly Dictionary<string, object> fValues;
+        private DateTime fExpiresAtUTC;
+        private long fDataVersion;
         private bool fIsNew;
         private bool fIsModified;
-        private bool fIsDeleted;
-        private bool fWriteInProgress;
+        private bool fCommitting;
+        private bool fDisposed;
 
         /// <summary>
-        /// Opens a private working copy of a reserved or loaded session.
+        /// Saves a complete snapshot only if the stored version still matches.
         /// </summary>
-        /// <param name="sector">Registered storage and expiration policy.</param>
-        /// <param name="id">Session identifier within the sector.</param>
-        /// <param name="clock">Clock used by the manager.</param>
-        /// <param name="snapshot">Stored version and values.</param>
-        /// <param name="isNew">True when the manager just reserved the key.</param>
-        /// <exception cref="InvalidDataException">The payload has an unknown format or invalid values.</exception>
-        internal BlueprintSession(BlueprintSessionSector sector, string id, TimeProvider clock, Snapshot snapshot, bool isNew)
+        /// <param name="sessionID">Identifier of the session to update.</param>
+        /// <param name="expectedVersion">Version read from storage.</param>
+        /// <param name="values">Values to publish together.</param>
+        /// <param name="cancellationToken">Cancellation of the write.</param>
+        /// <returns>The version and UTC expiration confirmed by storage.</returns>
+        /// <exception cref="System.Data.DBConcurrencyException">The session changed, expired or was deleted.</exception>
+        internal delegate Task<(long DataVersion, DateTime ExpiresAtUTC)> CommitHandler(
+            string sessionID, long expectedVersion, IReadOnlyDictionary<string, object> values, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Opens a working copy of a session created or loaded by the manager.
+        /// </summary>
+        /// <param name="sessionID">Stable session identifier.</param>
+        /// <param name="createdAtUTC">Creation time in UTC.</param>
+        /// <param name="expiresAtUTC">Current expiration time in UTC.</param>
+        /// <param name="isNew">Whether the manager created this session.</param>
+        /// <param name="dataVersion">Version used to detect conflicting updates.</param>
+        /// <param name="values">Initial values, keyed by case-sensitive names.</param>
+        /// <param name="commit">Manager operation that persists a versioned snapshot.</param>
+        /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+        /// <exception cref="ArgumentException">The identifier or a value key is blank, or a value has an unsupported type.</exception>
+        internal BlueprintSession(string sessionID, DateTime createdAtUTC, DateTime expiresAtUTC, bool isNew,
+            long dataVersion, IReadOnlyDictionary<string, object> values, CommitHandler commit)
         {
-            fSector = sector;
-            fID = id;
-            fClock = clock;
-            fSnapshot = snapshot;
+            ArgumentException.ThrowIfNullOrWhiteSpace(sessionID);
+            ArgumentNullException.ThrowIfNull(values);
+            ArgumentNullException.ThrowIfNull(commit);
+
+            fSessionID = sessionID;
+            fCreatedAtUTC = createdAtUTC;
+            fExpiresAtUTC = expiresAtUTC;
             fIsNew = isNew;
-            Deserialize(snapshot.Data);
-        }
-
-        /// <summary>
-        /// Persists all pending edits in one conditional write. A clean session requires no storage access.
-        /// </summary>
-        /// <param name="cancellationToken">Cancels the write.</param>
-        /// <returns>A task that completes after the store accepts the new version.</returns>
-        /// <exception cref="DBConcurrencyException">The record changed, expired or was deleted. Pending edits remain available.</exception>
-        /// <exception cref="InvalidOperationException">The session was deleted or another write is in progress.</exception>
-        /// <exception cref="EncoderFallbackException">A key or value contains invalid UTF-16.</exception>
-        /// <exception cref="OperationCanceledException">The write was canceled.</exception>
-        public async Task SaveAsync(CancellationToken cancellationToken = default)
-        {
-            Snapshot next;
-            lock (fValues)
+            fDataVersion = dataVersion;
+            fCommit = commit;
+            fValues = new Dictionary<string, object>(values.Count, StringComparer.Ordinal);
+            foreach (KeyValuePair<string, object> pair in values)
             {
-                EnsureWritable();
-                if (!fIsModified)
-                {
-                    return;
-                }
-
-                cancellationToken.ThrowIfCancellationRequested();
-                DateTime now = fClock.GetUtcNow().UtcDateTime;
-                DateTime expiration = fSector.CalculateExpiration(fSnapshot.CreatedAtUTC, now);
-                if (expiration <= now)
-                {
-                    throw new DBConcurrencyException("The absolute lifetime of the session has elapsed.");
-                }
-
-                next = new Snapshot(Serialize(), Guid.NewGuid(), fSnapshot.CreatedAtUTC, now, expiration);
-                fWriteInProgress = true;
-            }
-
-            try
-            {
-                if (!await fSector.Store.TrySaveAsync(fSector.Name, fID, fSnapshot.Version, next, cancellationToken).ConfigureAwait(false))
-                {
-                    throw new DBConcurrencyException("The session changed, expired or was deleted. Reload before reapplying your edits.");
-                }
-
-                fSnapshot = next;
-                fIsNew = false;
-                fIsModified = false;
-            }
-            finally
-            {
-                lock (fValues)
-                {
-                    fWriteInProgress = false;
-                }
+                ValidateEntry(pair.Key, pair.Value);
+                fValues.Add(pair.Key, pair.Value);
             }
         }
 
         /// <summary>
-        /// Permanently removes this version from the store and clears its local values.
+        /// Checks whether the working copy contains a key.
         /// </summary>
-        /// <param name="cancellationToken">Cancels deletion.</param>
-        /// <returns>A task that completes when the session is deleted.</returns>
-        /// <exception cref="DBConcurrencyException">Another caller changed or removed this version.</exception>
-        /// <exception cref="InvalidOperationException">The session was deleted or another write is in progress.</exception>
-        /// <exception cref="OperationCanceledException">Deletion was canceled.</exception>
-        public async Task DeleteAsync(CancellationToken cancellationToken = default)
-        {
-            lock (fValues)
-            {
-                EnsureWritable();
-                fWriteInProgress = true;
-            }
-
-            try
-            {
-                if (!await fSector.Store.TryDeleteAsync(fSector.Name, fID, fSnapshot.Version, cancellationToken).ConfigureAwait(false))
-                {
-                    throw new DBConcurrencyException("The session changed or was already deleted.");
-                }
-
-                lock (fValues)
-                {
-                    fValues.Clear();
-                    fIsModified = false;
-                    fIsNew = false;
-                    fIsDeleted = true;
-                }
-            }
-            finally
-            {
-                lock (fValues)
-                {
-                    fWriteInProgress = false;
-                }
-            }
-        }
-
-        /// <summary>
-        /// Checks for a case-sensitive key in the working copy.
-        /// </summary>
-        /// <param name="key">The key to find.</param>
-        /// <returns>True when the key is present.</returns>
-        /// <exception cref="ArgumentException">The key is null or empty.</exception>
+        /// <param name="key">Case-sensitive name.</param>
+        /// <returns>True when the key exists.</returns>
+        /// <exception cref="ArgumentException">The key is null or blank.</exception>
+        /// <exception cref="ObjectDisposedException">The scope has ended.</exception>
         public bool ContainsKey(string key)
         {
-            ArgumentException.ThrowIfNullOrEmpty(key);
+            ArgumentException.ThrowIfNullOrWhiteSpace(key);
             lock (fValues)
             {
+                ObjectDisposedException.ThrowIf(fDisposed, this);
                 return fValues.ContainsKey(key);
             }
         }
 
         /// <summary>
-        /// Removes a local value and marks an actual removal for the next save.
+        /// Removes a value from the working copy.
         /// </summary>
-        /// <param name="key">The key to remove.</param>
-        /// <returns>True if the key existed.</returns>
-        /// <exception cref="ArgumentException">The key is null or empty.</exception>
-        /// <exception cref="InvalidOperationException">The session was deleted or a write is in progress.</exception>
-        public bool RemoveValue(string key)
+        /// <param name="key">Case-sensitive name.</param>
+        /// <returns>True when the key was present.</returns>
+        /// <exception cref="ArgumentException">The key is null or blank.</exception>
+        /// <exception cref="ObjectDisposedException">The scope has ended.</exception>
+        /// <exception cref="InvalidOperationException">A commit is in progress.</exception>
+        public bool Remove(string key)
         {
-            ArgumentException.ThrowIfNullOrEmpty(key);
+            ArgumentException.ThrowIfNullOrWhiteSpace(key);
             lock (fValues)
             {
                 EnsureWritable();
@@ -170,518 +103,308 @@ namespace Blueprint.Sessions
         }
 
         /// <summary>
-        /// Removes all local values while retaining the sector and ID.
+        /// Removes all local values while keeping the session identifier.
         /// </summary>
-        /// <exception cref="InvalidOperationException">The session was deleted or a write is in progress.</exception>
+        /// <exception cref="ObjectDisposedException">The scope has ended.</exception>
+        /// <exception cref="InvalidOperationException">A commit is in progress.</exception>
         public void Clear()
         {
             lock (fValues)
             {
                 EnsureWritable();
-                fIsModified |= fValues.Count != 0;
-                fValues.Clear();
-            }
-        }
-
-        /// <summary>
-        /// Prevents edits to a deleted session or to a snapshot currently being committed.
-        /// </summary>
-        /// <exception cref="InvalidOperationException">The handle no longer accepts changes.</exception>
-        private void EnsureWritable()
-        {
-            if (fIsDeleted || fWriteInProgress)
-            {
-                throw new InvalidOperationException("The session was deleted or a write is in progress.");
-            }
-        }
-
-        /// <summary>
-        /// Serializes the closed set of value types using a format version and an explicit tag per entry.
-        /// </summary>
-        /// <returns>A binary payload independent of the current culture.</returns>
-        /// <exception cref="EncoderFallbackException">The text cannot be encoded as UTF-8.</exception>
-        /// <exception cref="InvalidOperationException">An unsupported type was inserted.</exception>
-        private byte[] Serialize()
-        {
-            using (MemoryStream stream = new MemoryStream())
-            {
-                using (BinaryWriter writer = new BinaryWriter(stream, fEncoding, leaveOpen: true))
+                if (fValues.Count > 0)
                 {
-                    writer.Write(FORMAT_VERSION);
-                    foreach (KeyValuePair<string, object> pair in fValues)
-                    {
-                        writer.Write(pair.Key);
-                        switch (pair.Value)
-                        {
-                            case string value:
-                                writer.Write((byte)EValueType.String);
-                                writer.Write(value);
-                                break;
-                            case int value:
-                                writer.Write((byte)EValueType.Int);
-                                writer.Write(value);
-                                break;
-                            case long value:
-                                writer.Write((byte)EValueType.Long);
-                                writer.Write(value);
-                                break;
-                            case double value:
-                                writer.Write((byte)EValueType.Double);
-                                writer.Write(value);
-                                break;
-                            case decimal value:
-                                writer.Write((byte)EValueType.Decimal);
-                                writer.Write(value);
-                                break;
-                            case bool value:
-                                writer.Write((byte)EValueType.Bool);
-                                writer.Write(value);
-                                break;
-                            case byte value:
-                                writer.Write((byte)EValueType.Byte);
-                                writer.Write(value);
-                                break;
-                            case byte[] value:
-                                writer.Write((byte)EValueType.ByteArray);
-                                writer.Write(value.Length);
-                                writer.Write(value);
-                                break;
-                            default:
-                                throw new InvalidOperationException("Unsupported session value type.");
-                        }
-                    }
-                }
-                return stream.ToArray();
-            }
-        }
-
-        /// <summary>
-        /// Reads an empty reservation or a versioned payload without resolving any application types.
-        /// </summary>
-        /// <param name="data">Stored payload.</param>
-        /// <exception cref="InvalidDataException">The version, key, tag or value is invalid.</exception>
-        private void Deserialize(byte[] data)
-        {
-            if (data.Length == 0)
-            {
-                return;
-            }
-
-            using (MemoryStream stream = new MemoryStream(data, writable: false))
-            {
-                using (BinaryReader reader = new BinaryReader(stream, fEncoding))
-                {
-                    try
-                    {
-                        if (reader.ReadByte() != FORMAT_VERSION)
-                        {
-                            throw new InvalidDataException("Unknown session format.");
-                        }
-
-                        while (stream.Position < stream.Length)
-                        {
-                            string key = reader.ReadString();
-                            if (key.Length == 0 || !fValues.TryAdd(key, ReadValue(reader)))
-                            {
-                                throw new InvalidDataException("Invalid or duplicate session key.");
-                            }
-                        }
-                    }
-                    catch (Exception exception) when (exception is EndOfStreamException or ArgumentException or FormatException)
-                    {
-                        throw new InvalidDataException("Invalid session payload.", exception);
-                    }
+                    fValues.Clear();
+                    fIsModified = true;
                 }
             }
         }
 
         /// <summary>
-        /// Reads one tagged value and checks lengths before allocating binary buffers.
+        /// Publishes all edits in one write. A clean session skips storage and a failed write keeps its edits.
         /// </summary>
-        /// <param name="reader">Reader positioned at a type tag.</param>
-        /// <returns>The decoded value in its original type.</returns>
-        /// <exception cref="InvalidDataException">A type tag, length or Boolean is invalid.</exception>
-        /// <exception cref="IOException">A value is truncated or malformed.</exception>
-        private static object ReadValue(BinaryReader reader)
+        /// <param name="cancellationToken">Cancellation of the write.</param>
+        /// <returns>A task that completes when the manager confirms the new version.</returns>
+        /// <exception cref="ObjectDisposedException">The scope has ended.</exception>
+        /// <exception cref="InvalidOperationException">A commit is in progress.</exception>
+        /// <exception cref="OperationCanceledException">The write was canceled.</exception>
+        /// <exception cref="System.Data.DBConcurrencyException">The stored session changed, expired or was deleted.</exception>
+        /// <exception cref="System.Data.Common.DbException">The provider could not save the session.</exception>
+        public async Task CommitAsync(CancellationToken cancellationToken = default)
         {
-            switch ((EValueType)reader.ReadByte())
-            {
-                case EValueType.String:
-                    return reader.ReadString();
-                case EValueType.Int:
-                    return reader.ReadInt32();
-                case EValueType.Long:
-                    return reader.ReadInt64();
-                case EValueType.Double:
-                    return reader.ReadDouble();
-                case EValueType.Decimal:
-                    return reader.ReadDecimal();
-                case EValueType.Bool:
-                    byte flag = reader.ReadByte();
-                    if (flag > 1)
-                    {
-                        throw new InvalidDataException("Invalid Boolean value.");
-                    }
-                    return flag == 1;
-                case EValueType.Byte:
-                    return reader.ReadByte();
-                case EValueType.ByteArray:
-                    int length = reader.ReadInt32();
-                    if (length < 0 || length > reader.BaseStream.Length - reader.BaseStream.Position)
-                    {
-                        throw new InvalidDataException("Invalid byte array length.");
-                    }
-                    return reader.ReadBytes(length);
-                default:
-                    throw new InvalidDataException("Unknown session value type.");
-            }
-        }
-
-        /// <summary>
-        /// Updates a local value only when its type or contents change.
-        /// </summary>
-        /// <param name="key">Case-sensitive key.</param>
-        /// <param name="value">One of the supported non-null values.</param>
-        /// <exception cref="ArgumentException">The key is null or empty, or the value is null.</exception>
-        /// <exception cref="InvalidOperationException">The session was deleted or a write is in progress.</exception>
-        private void SetItem(string key, object value)
-        {
-            ArgumentException.ThrowIfNullOrEmpty(key);
-            ArgumentNullException.ThrowIfNull(value);
+            Dictionary<string, object> snapshot;
             lock (fValues)
             {
                 EnsureWritable();
-                fValues.TryGetValue(key, out object? current);
-                if (value is byte[] bytes)
-                {
-                    if (current is byte[] previous && previous.AsSpan().SequenceEqual(bytes))
-                    {
-                        return;
-                    }
-                    value = bytes.ToArray();
-                }
-                else if (value.Equals(current))
+                if (!fIsModified)
                 {
                     return;
                 }
 
-                fValues[key] = value;
-                fIsModified = true;
+                cancellationToken.ThrowIfCancellationRequested();
+                snapshot = new Dictionary<string, object>(fValues, StringComparer.Ordinal);
+                fCommitting = true;
+            }
+
+            try
+            {
+                (long DataVersion, DateTime ExpiresAtUTC) result =
+                    await fCommit(fSessionID, fDataVersion, snapshot, cancellationToken).ConfigureAwait(false);
+                lock (fValues)
+                {
+                    fDataVersion = result.DataVersion;
+                    fExpiresAtUTC = result.ExpiresAtUTC;
+                    fIsNew = false;
+                    fIsModified = false;
+                }
+            }
+            finally
+            {
+                lock (fValues)
+                {
+                    fCommitting = false;
+                }
             }
         }
 
         /// <summary>
-        /// Reads a local value without any implicit conversions.
+        /// Discards the working copy. A write already submitted to the manager can still complete.
         /// </summary>
-        /// <param name="key">Case-sensitive key.</param>
-        /// <returns>The stored object or null when absent.</returns>
-        /// <exception cref="ArgumentException">The key is null or empty.</exception>
-        private object? GetItem(string key)
+        public void Dispose()
         {
-            ArgumentException.ThrowIfNullOrEmpty(key);
             lock (fValues)
             {
-                fValues.TryGetValue(key, out object? value);
-                return value;
+                if (!fDisposed)
+                {
+                    fDisposed = true;
+                    fValues.Clear();
+                    fIsModified = false;
+                }
             }
         }
 
         /// <summary>
-        /// Stages a string value for the next save.
+        /// Prevents a local edit from being lost during an outstanding write.
         /// </summary>
-        /// <param name="key">Case-sensitive key.</param>
-        /// <param name="value">The value to store.</param>
-        /// <exception cref="ArgumentException">The key is null or empty, or the value is null.</exception>
-        /// <exception cref="InvalidOperationException">The session was deleted or a write is in progress.</exception>
-        public void SetValue(string key, string value)
+        /// <exception cref="ObjectDisposedException">The scope has ended.</exception>
+        /// <exception cref="InvalidOperationException">A commit is in progress.</exception>
+        private void EnsureWritable()
         {
-            SetItem(key, value);
+            ObjectDisposedException.ThrowIf(fDisposed, this);
+            if (fCommitting)
+            {
+                throw new InvalidOperationException("Wait for the current session commit to finish.");
+            }
         }
 
         /// <summary>
-        /// Stages an int value for the next save.
+        /// Limits entries to immutable values supported by the typed accessors.
         /// </summary>
-        /// <param name="key">Case-sensitive key.</param>
-        /// <param name="value">The value to store.</param>
-        /// <exception cref="ArgumentException">The key is null or empty.</exception>
-        /// <exception cref="InvalidOperationException">The session was deleted or a write is in progress.</exception>
-        public void SetValue(string key, int value)
+        /// <param name="key">Case-sensitive name.</param>
+        /// <param name="value">Value to store.</param>
+        /// <exception cref="ArgumentNullException">The value is null.</exception>
+        /// <exception cref="ArgumentException">The key is null or blank, or the value type is unsupported.</exception>
+        private static void ValidateEntry(string key, object value)
         {
-            SetItem(key, value);
+            ArgumentException.ThrowIfNullOrWhiteSpace(key);
+            ArgumentNullException.ThrowIfNull(value);
+            if (value is not (string or int or long or bool or decimal))
+            {
+                throw new ArgumentException("Expected a string, int, long, bool or decimal.", nameof(value));
+            }
         }
 
         /// <summary>
-        /// Stages a long value for the next save.
+        /// Stages a value until the next successful commit.
         /// </summary>
-        /// <param name="key">Case-sensitive key.</param>
-        /// <param name="value">The value to store.</param>
-        /// <exception cref="ArgumentException">The key is null or empty.</exception>
-        /// <exception cref="InvalidOperationException">The session was deleted or a write is in progress.</exception>
-        public void SetValue(string key, long value)
+        /// <param name="key">Case-sensitive name.</param>
+        /// <param name="value">A string, int, long, bool or decimal.</param>
+        /// <exception cref="ArgumentNullException">The value is null.</exception>
+        /// <exception cref="ArgumentException">The key is null or blank, or the value type is unsupported.</exception>
+        /// <exception cref="ObjectDisposedException">The scope has ended.</exception>
+        /// <exception cref="InvalidOperationException">A commit is in progress.</exception>
+        public void setValue(string key, object value)
         {
-            SetItem(key, value);
+            ValidateEntry(key, value);
+            lock (fValues)
+            {
+                EnsureWritable();
+                if (!fValues.TryGetValue(key, out object? current) || !Equals(current, value))
+                {
+                    fValues[key] = value;
+                    fIsModified = true;
+                }
+            }
         }
 
         /// <summary>
-        /// Stages a double value for the next save.
+        /// Reads an exact type without converting values or accessing storage.
         /// </summary>
-        /// <param name="key">Case-sensitive key.</param>
-        /// <param name="value">The value to store.</param>
-        /// <exception cref="ArgumentException">The key is null or empty.</exception>
-        /// <exception cref="InvalidOperationException">The session was deleted or a write is in progress.</exception>
-        public void SetValue(string key, double value)
+        /// <typeparam name="T">Expected value type.</typeparam>
+        /// <param name="key">Case-sensitive name.</param>
+        /// <param name="defaultValue">Result when the key is absent.</param>
+        /// <returns>The stored value or the supplied default.</returns>
+        /// <exception cref="ArgumentException">The key is null or blank.</exception>
+        /// <exception cref="ObjectDisposedException">The scope has ended.</exception>
+        /// <exception cref="InvalidCastException">The key holds another type.</exception>
+        private T getValue<T>(string key, T defaultValue)
         {
-            SetItem(key, value);
+            ArgumentException.ThrowIfNullOrWhiteSpace(key);
+            lock (fValues)
+            {
+                ObjectDisposedException.ThrowIf(fDisposed, this);
+                return fValues.TryGetValue(key, out object? value) ? (T)value : defaultValue;
+            }
         }
 
         /// <summary>
-        /// Stages a decimal value for the next save.
+        /// Reads a <see langword="string"/> from the working copy.
         /// </summary>
-        /// <param name="key">Case-sensitive key.</param>
-        /// <param name="value">The value to store.</param>
-        /// <exception cref="ArgumentException">The key is null or empty.</exception>
-        /// <exception cref="InvalidOperationException">The session was deleted or a write is in progress.</exception>
-        public void SetValue(string key, decimal value)
+        /// <param name="key">Case-sensitive name.</param>
+        /// <param name="defaultValue">Result when the key is absent.</param>
+        /// <returns>The stored value or the supplied default.</returns>
+        /// <exception cref="ArgumentException">The key is null or blank.</exception>
+        /// <exception cref="ObjectDisposedException">The scope has ended.</exception>
+        /// <exception cref="InvalidCastException">The key holds another type.</exception>
+        public string getString(string key, string defaultValue = "")
         {
-            SetItem(key, value);
+            return getValue(key, defaultValue);
         }
 
         /// <summary>
-        /// Stages a bool value for the next save.
+        /// Reads a <see langword="int"/> from the working copy.
         /// </summary>
-        /// <param name="key">Case-sensitive key.</param>
-        /// <param name="value">The value to store.</param>
-        /// <exception cref="ArgumentException">The key is null or empty.</exception>
-        /// <exception cref="InvalidOperationException">The session was deleted or a write is in progress.</exception>
-        public void SetValue(string key, bool value)
+        /// <param name="key">Case-sensitive name.</param>
+        /// <param name="defaultValue">Result when the key is absent.</param>
+        /// <returns>The stored value or the supplied default.</returns>
+        /// <exception cref="ArgumentException">The key is null or blank.</exception>
+        /// <exception cref="ObjectDisposedException">The scope has ended.</exception>
+        /// <exception cref="InvalidCastException">The key holds another type.</exception>
+        public int getInt(string key, int defaultValue = 0)
         {
-            SetItem(key, value);
+            return getValue(key, defaultValue);
         }
 
         /// <summary>
-        /// Stages a byte value for the next save.
+        /// Reads a <see langword="long"/> from the working copy.
         /// </summary>
-        /// <param name="key">Case-sensitive key.</param>
-        /// <param name="value">The value to store.</param>
-        /// <exception cref="ArgumentException">The key is null or empty.</exception>
-        /// <exception cref="InvalidOperationException">The session was deleted or a write is in progress.</exception>
-        public void SetValue(string key, byte value)
+        /// <param name="key">Case-sensitive name.</param>
+        /// <param name="defaultValue">Result when the key is absent.</param>
+        /// <returns>The stored value or the supplied default.</returns>
+        /// <exception cref="ArgumentException">The key is null or blank.</exception>
+        /// <exception cref="ObjectDisposedException">The scope has ended.</exception>
+        /// <exception cref="InvalidCastException">The key holds another type.</exception>
+        public long getLong(string key, long defaultValue = 0)
         {
-            SetItem(key, value);
+            return getValue(key, defaultValue);
         }
 
         /// <summary>
-        /// Stages a byte[] value for the next save and copies the input buffer.
+        /// Reads a <see langword="bool"/> from the working copy.
         /// </summary>
-        /// <param name="key">Case-sensitive key.</param>
-        /// <param name="value">The value to store.</param>
-        /// <exception cref="ArgumentException">The key is null or empty, or the value is null.</exception>
-        /// <exception cref="InvalidOperationException">The session was deleted or a write is in progress.</exception>
-        public void SetValue(string key, byte[] value)
+        /// <param name="key">Case-sensitive name.</param>
+        /// <param name="defaultValue">Result when the key is absent.</param>
+        /// <returns>The stored value or the supplied default.</returns>
+        /// <exception cref="ArgumentException">The key is null or blank.</exception>
+        /// <exception cref="ObjectDisposedException">The scope has ended.</exception>
+        /// <exception cref="InvalidCastException">The key holds another type.</exception>
+        public bool getBool(string key, bool defaultValue = false)
         {
-            SetItem(key, value);
+            return getValue(key, defaultValue);
         }
 
         /// <summary>
-        /// Reads the string value from the working copy.
+        /// Reads a <see langword="decimal"/> from the working copy.
         /// </summary>
-        /// <param name="key">Case-sensitive key.</param>
-        /// <returns>The value or null if the key is absent.</returns>
-        /// <exception cref="ArgumentException">The key is null or empty.</exception>
-        /// <exception cref="InvalidCastException">The key holds a different type.</exception>
-        public string? GetString(string key)
+        /// <param name="key">Case-sensitive name.</param>
+        /// <param name="defaultValue">Result when the key is absent.</param>
+        /// <returns>The stored value or the supplied default.</returns>
+        /// <exception cref="ArgumentException">The key is null or blank.</exception>
+        /// <exception cref="ObjectDisposedException">The scope has ended.</exception>
+        /// <exception cref="InvalidCastException">The key holds another type.</exception>
+        public decimal getDecimal(string key, decimal defaultValue = 0m)
         {
-            return (string?)GetItem(key);
+            return getValue(key, defaultValue);
         }
 
         /// <summary>
-        /// Reads the int value from the working copy.
+        /// Stable identifier shared across commits.
         /// </summary>
-        /// <param name="key">Case-sensitive key.</param>
-        /// <returns>The value or null if the key is absent.</returns>
-        /// <exception cref="ArgumentException">The key is null or empty.</exception>
-        /// <exception cref="InvalidCastException">The key holds a different type.</exception>
-        public int? GetInt(string key)
-        {
-            return (int?)GetItem(key);
-        }
-
-        /// <summary>
-        /// Reads the long value from the working copy.
-        /// </summary>
-        /// <param name="key">Case-sensitive key.</param>
-        /// <returns>The value or null if the key is absent.</returns>
-        /// <exception cref="ArgumentException">The key is null or empty.</exception>
-        /// <exception cref="InvalidCastException">The key holds a different type.</exception>
-        public long? GetLong(string key)
-        {
-            return (long?)GetItem(key);
-        }
-
-        /// <summary>
-        /// Reads the double value from the working copy.
-        /// </summary>
-        /// <param name="key">Case-sensitive key.</param>
-        /// <returns>The value or null if the key is absent.</returns>
-        /// <exception cref="ArgumentException">The key is null or empty.</exception>
-        /// <exception cref="InvalidCastException">The key holds a different type.</exception>
-        public double? GetDouble(string key)
-        {
-            return (double?)GetItem(key);
-        }
-
-        /// <summary>
-        /// Reads the decimal value from the working copy.
-        /// </summary>
-        /// <param name="key">Case-sensitive key.</param>
-        /// <returns>The value or null if the key is absent.</returns>
-        /// <exception cref="ArgumentException">The key is null or empty.</exception>
-        /// <exception cref="InvalidCastException">The key holds a different type.</exception>
-        public decimal? GetDecimal(string key)
-        {
-            return (decimal?)GetItem(key);
-        }
-
-        /// <summary>
-        /// Reads the bool value from the working copy.
-        /// </summary>
-        /// <param name="key">Case-sensitive key.</param>
-        /// <returns>The value or null if the key is absent.</returns>
-        /// <exception cref="ArgumentException">The key is null or empty.</exception>
-        /// <exception cref="InvalidCastException">The key holds a different type.</exception>
-        public bool? GetBool(string key)
-        {
-            return (bool?)GetItem(key);
-        }
-
-        /// <summary>
-        /// Reads the byte value from the working copy.
-        /// </summary>
-        /// <param name="key">Case-sensitive key.</param>
-        /// <returns>The value or null if the key is absent.</returns>
-        /// <exception cref="ArgumentException">The key is null or empty.</exception>
-        /// <exception cref="InvalidCastException">The key holds a different type.</exception>
-        public byte? GetByte(string key)
-        {
-            return (byte?)GetItem(key);
-        }
-
-        /// <summary>
-        /// Reads a copy of the binary value from the working copy.
-        /// </summary>
-        /// <param name="key">Case-sensitive key.</param>
-        /// <returns>The value or null if the key is absent.</returns>
-        /// <exception cref="ArgumentException">The key is null or empty.</exception>
-        /// <exception cref="InvalidCastException">The key holds a different type.</exception>
-        public byte[]? GetByteArray(string key)
-        {
-            return ((byte[]?)GetItem(key))?.ToArray();
-        }
-
-        /// <summary>
-        /// Gets the ID unique within this sector.
-        /// </summary>
-        public string ID
+        public string SessionID
         {
             get
             {
-                return fID;
+                return fSessionID;
             }
         }
 
         /// <summary>
-        /// Gets the sector that owns the session.
-        /// </summary>
-        public BlueprintSessionSector Sector
-        {
-            get
-            {
-                return fSector;
-            }
-        }
-
-        /// <summary>
-        /// Gets the original creation time in UTC.
+        /// Time the session was created in UTC.
         /// </summary>
         public DateTime CreatedAtUTC
         {
             get
             {
-                return fSnapshot.CreatedAtUTC;
+                return fCreatedAtUTC;
             }
         }
 
         /// <summary>
-        /// Gets the last persisted data write in UTC.
-        /// </summary>
-        public DateTime LastModifiedUTC
-        {
-            get
-            {
-                return fSnapshot.LastModifiedUTC;
-            }
-        }
-
-        /// <summary>
-        /// Gets the UTC deadline observed by this copy.
+        /// Expiration time in UTC confirmed by the manager.
         /// </summary>
         public DateTime ExpiresAtUTC
         {
             get
             {
-                return fSnapshot.ExpiresAtUTC;
+                lock (fValues)
+                {
+                    return fExpiresAtUTC;
+                }
             }
         }
 
         /// <summary>
-        /// True for a new reservation until its first data write.
+        /// True for a newly created session until its first successful write.
         /// </summary>
         public bool IsNew
         {
             get
             {
-                return fIsNew;
+                lock (fValues)
+                {
+                    return fIsNew;
+                }
             }
         }
 
         /// <summary>
-        /// True while unsaved changes exist.
+        /// True when edits are waiting for a commit.
         /// </summary>
         public bool IsModified
         {
             get
             {
-                return fIsModified;
+                lock (fValues)
+                {
+                    return fIsModified;
+                }
             }
         }
 
         /// <summary>
-        /// Gets the number of local keys.
+        /// Number of values in the working copy.
         /// </summary>
+        /// <exception cref="ObjectDisposedException">The scope has ended.</exception>
         public int Count
         {
             get
             {
                 lock (fValues)
                 {
+                    ObjectDisposedException.ThrowIf(fDisposed, this);
                     return fValues.Count;
                 }
             }
-        }
-
-        /// <summary>
-        /// Persistent type tags in format version one.
-        /// </summary>
-        private enum EValueType : byte
-        {
-            String = 1,
-            Int = 2,
-            Long = 3,
-            Double = 4,
-            Decimal = 5,
-            Bool = 6,
-            Byte = 7,
-            ByteArray = 8
         }
     }
 }

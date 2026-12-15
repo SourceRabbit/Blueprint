@@ -43,9 +43,9 @@ The reported time covers product preparation and insertion. The runner reserves 
 
 ## Session Test
 
-`BlueprintTest_Sessions` runs the same checks against a shared `MemorySessionStore` and two independent `SqlSessionStore` instances. The runner drops and recreates the dedicated `BlueprintSessionsTest` database before the checks and drops it again afterward. The test uses a controlled clock for idle expiration, refresh intervals and absolute lifetime.
+`BlueprintTest_Sessions` runs the same contract against two managers sharing an in-memory store and two `SqlSessionManager` instances sharing a SQL Server table. The runner creates and drops its dedicated `BlueprintSessionsTest` database. SQL checks include concurrent initialization, large Unicode values, `datetime2(0)` columns, whole-second UTC timestamps, fractional timeout rounding and isolation between tables.
 
-The checks cover the eight supported value types, sector isolation, explicit saves, deletion and cleanup. Eight callers compete for a single ID and then for a single version. Each operation must succeed exactly once. [Session guide](../Sessions/Sessions-Overview.md) · [Test source](../../Visual%20Studio%20Project/Blueprint.Tests/Sessions/BlueprintTest_Sessions.cs)
+The checks cover the five supported value types, explicit commits, disposal, cancellation, stale writes, deletion and cleanup. An in-memory test clock verifies exact renewal and expiration boundaries. The SQL test moves the deadline of a dedicated test row relative to `SYSUTCDATETIME()` to check renewal, commit metadata and expiration. Both providers start cleanup automatically on initialization. The in-memory and SQL checks run in parallel over a real 30-second cleanup interval. They verify removal of expired rows and preservation of active rows, including two SQL managers sharing a table. The test disposes each manager before the runner drops its database. Eight writers load the same version and exactly one commit must succeed. [Session guide](../Sessions/Sessions-Overview.md) · [Test source](../../Visual%20Studio%20Project/Blueprint.Tests/Sessions/BlueprintTest_Sessions.cs)
 
 ## Add a test
 

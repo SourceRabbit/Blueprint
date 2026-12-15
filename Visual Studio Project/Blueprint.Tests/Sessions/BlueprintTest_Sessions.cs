@@ -1,17 +1,18 @@
 // Copyright (c) 2026 Nikolaos Siatras
 // SPDX-License-Identifier: MIT
 
-using Blueprint.BackgroundTasks;
 using Blueprint.Fundamentals;
 using Blueprint.Sessions;
-using Blueprint.Sessions.Stores;
+using Blueprint.Sessions.Sql;
+using Microsoft.Data.SqlClient;
 using System.Data;
 using System.Diagnostics;
+using SessionRow = (byte[] Data, long Version, System.DateTime CreatedAtUTC, System.DateTime ExpiresAtUTC);
 
 namespace Blueprint.Tests.Sessions
 {
     /// <summary>
-    /// Exercises the public session API with shared memory and two independent SQL clients.
+    /// Exercises the public session API with two managers sharing a test store.
     /// </summary>
     public sealed class BlueprintTest_Sessions : BlueprintTest
     {
@@ -24,7 +25,7 @@ namespace Blueprint.Tests.Sessions
         }
 
         /// <summary>
-        /// Runs the same contract against both stores inside the runner's database lifetime.
+        /// Checks the session contract inside the runner's database lifetime.
         /// </summary>
         /// <returns>Test duration in milliseconds, excluding database creation and removal.</returns>
         /// <exception cref="InvalidOperationException">A session contract check failed.</exception>
@@ -36,13 +37,7 @@ namespace Blueprint.Tests.Sessions
             try
             {
                 Stopwatch stopwatch = Stopwatch.StartNew();
-                MemorySessionStore memory = new MemorySessionStore();
-                CheckStoresAsync(memory, memory).GetAwaiter().GetResult();
-
-                SqlSessionStore first = new SqlSessionStore(ConnectionString, DatabaseName);
-                SqlSessionStore second = new SqlSessionStore(ConnectionString, DatabaseName);
-                Task.WhenAll(first.InitializeAsync(), second.InitializeAsync()).GetAwaiter().GetResult();
-                CheckStoresAsync(first, second).GetAwaiter().GetResult();
+                Task.Run(() => CheckSessionsAsync(ConnectionString, DatabaseName)).GetAwaiter().GetResult();
                 stopwatch.Stop();
                 return stopwatch.ElapsedMilliseconds;
             }
@@ -53,278 +48,369 @@ namespace Blueprint.Tests.Sessions
         }
 
         /// <summary>
-        /// Runs a pair of callers with a shared clock so expiration checks need no delays.
+        /// Checks the public manager API across two instances with independent working copies.
         /// </summary>
-        /// <param name="first">Provider used to create the sessions.</param>
-        /// <param name="second">Provider reading the same backing store.</param>
-        /// <returns>The completion of all checks.</returns>
-        /// <exception cref="InvalidOperationException">One of the providers violated the contract.</exception>
-        private static async Task CheckStoresAsync(AbstractSessionStore first, AbstractSessionStore second)
+        /// <param name="connectionString">SQL Server connection for the test.</param>
+        /// <param name="databaseName">Dedicated database created by the runner.</param>
+        /// <returns>The completion of the session checks.</returns>
+        /// <exception cref="InvalidOperationException">A session contract check failed.</exception>
+        private static async Task CheckSessionsAsync(string connectionString, string databaseName)
+        {
+            await Task.WhenAll(CheckMemorySessionsAsync(), CheckSqlSessionsAsync(connectionString, databaseName));
+        }
+
+        /// <summary>
+        /// Verifies the in-memory provider with the real cleanup interval and a controlled expiration clock.
+        /// </summary>
+        /// <returns>The completion of the in-memory checks.</returns>
+        private static async Task CheckMemorySessionsAsync()
         {
             TestClock clock = new TestClock();
-            BlueprintSessionManager owner = CreateManager(first, clock);
-            BlueprintSessionManager peer = CreateManager(second, clock);
-            Check(owner.ContainsSector("Guest") && !owner.ContainsSector("guest"), "Sector names must be case-sensitive.");
-            Expect<InvalidOperationException>(() => owner.RegisterSector(owner.getSector("Guest")));
-            Expect<ArgumentOutOfRangeException>(() => new BlueprintSessionSector("Invalid", first, TimeSpan.Zero));
-            Expect<ArgumentOutOfRangeException>(() => new BlueprintSessionSector("Invalid", first, TimeSpan.FromMinutes(1), refreshInterval: TimeSpan.FromMinutes(1)));
-            Check(await peer.LoadSessionAsync("Guest", "unseen") == null, "A lookup created a missing session.");
-
-            BlueprintSession generated = await owner.CreateSessionAsync("Guest");
-            Check(Guid.TryParseExact(generated.ID, "D", out _) && generated.ID.Length == 36, "Invalid generated ID.");
-            Check(generated.IsNew && !generated.IsModified && generated.Count == 0, "Incorrect state of an empty reservation.");
-            BlueprintSession reservation = await LoadAsync(peer, generated.ID);
-            Check(!reservation.IsNew && reservation.Count == 0, "The empty reservation was lost.");
-            await generated.DeleteAsync();
-            Check(await peer.LoadSessionAsync("Guest", generated.ID) == null, "Deletion failed.");
-            Expect<InvalidOperationException>(() => generated.SetValue("after", 1));
-
-            BlueprintSession session = await owner.CreateSessionAsync("Guest", "150");
-            BlueprintSession otherSector = await owner.CreateSessionAsync("User", "150");
-            otherSector.SetValue("Number", 77);
-            await otherSector.SaveAsync();
-            await ExpectAsync<InvalidOperationException>(() => peer.CreateSessionAsync("Guest", "150"));
-            await CheckValuesAsync(session, peer);
-            BlueprintSession? otherCopy = await owner.LoadSessionAsync("User", "150");
-            Check(otherCopy?.GetInt("Number") == 77, "Keys in different sectors collided.");
-            await CheckConflictAsync(owner, peer);
-            await CheckExpirationAsync(clock, owner, peer);
-            await CheckParallelRequestsAsync(owner, peer);
-        }
-
-        /// <summary>
-        /// Checks binary round trips, typed access, local edits, retries and no-op saves.
-        /// </summary>
-        /// <param name="session">New guest session.</param>
-        /// <param name="peer">Second manager reading the same data.</param>
-        /// <returns>The completed value checks.</returns>
-        /// <exception cref="InvalidOperationException">A stored value or change flag is incorrect.</exception>
-        private static async Task CheckValuesAsync(BlueprintSession session, BlueprintSessionManager peer)
-        {
-            byte[] data = [1, 2, 255];
-            session.SetValue("Text", "Καλημέρα 🌍");
-            session.SetValue("text", string.Empty);
-            session.SetValue("Number", int.MinValue);
-            session.SetValue("Long", long.MaxValue);
-            session.SetValue("Double", Math.PI);
-            session.SetValue("Price", 123456789.01234567890123456789m);
-            session.SetValue("Bool", false);
-            session.SetValue("Byte", (byte)0);
-            session.SetValue("Data", data);
-            session.SetValue("Empty", Array.Empty<byte>());
-            data[0] = 9;
-            session.GetByteArray("Data")![1] = 0;
-            Check(session.IsModified && session.Count == 10, "The working copy did not track changes.");
-            Check((await LoadAsync(peer, session.ID)).Count == 0, "An unsaved edit escaped the working copy.");
-            using (CancellationTokenSource source = new CancellationTokenSource())
+            Dictionary<Guid, SessionRow> rows = new Dictionary<Guid, SessionRow>();
+            using (TestManager first = new TestManager(rows, clock))
             {
-                source.Cancel();
-                await ExpectAsync<OperationCanceledException>(() => session.SaveAsync(source.Token));
-                Check(session.IsModified, "A canceled save forgot the pending edits.");
+                using (TestManager second = new TestManager(rows, clock))
+                {
+                    await Task.WhenAll(first.InitializeAsync(), first.InitializeAsync());
+                    await first.InitializeAsync();
+                    Check(first.Initializations == 1, "The manager initialized more than once.");
+                    Check(first.SessionTimeout == TimeSpan.FromMinutes(30) && first.RefreshInterval == TimeSpan.FromMinutes(5), "Unexpected defaults.");
+                    Check(second.CleanupInterval == TimeSpan.FromSeconds(30), "Unexpected cleanup interval.");
+                    await CheckContractAsync(first, second);
+                    await CheckExpirationAsync(first, second, clock);
+                }
             }
-            await session.SaveAsync();
-            Check(!session.IsModified && !session.IsNew, "The first write did not commit.");
-
-            BlueprintSession copy = await LoadAsync(peer, session.ID);
-            Check(copy.Count == 10 && copy.GetString("Text") == "Καλημέρα 🌍" && copy.GetString("text") == "", "String mismatch.");
-            Check(copy.GetInt("Number") == int.MinValue && copy.GetLong("Long") == long.MaxValue, "Integer mismatch.");
-            Check(copy.GetDouble("Double") == Math.PI && copy.GetDecimal("Price") == 123456789.01234567890123456789m, "Numeric mismatch.");
-            Check(copy.GetBool("Bool") == false && copy.GetByte("Byte") == 0, "Boolean or byte mismatch.");
-            Check(copy.GetByteArray("Data")!.SequenceEqual(new byte[] { 1, 2, 255 }) && copy.GetByteArray("Empty")!.Length == 0, "Aliased or damaged byte array.");
-            Check(copy.GetString("X") == null && copy.GetInt("X") == null && copy.GetLong("X") == null && copy.GetDouble("X") == null &&
-                copy.GetDecimal("X") == null && copy.GetBool("X") == null && copy.GetByte("X") == null && copy.GetByteArray("X") == null, "Missing key did not yield null.");
-            Expect<InvalidCastException>(() => copy.GetLong("Number"));
-            Expect<ArgumentException>(() => copy.GetString(""));
-            Expect<ArgumentNullException>(() => copy.SetValue("Data", (byte[])null!));
-            copy.SetValue("Data", new byte[] { 1, 2, 255 });
-            copy.SetValue("Bool", false);
-            Check(!copy.RemoveValue("missing") && !copy.IsModified, "A no-op marked the copy dirty.");
-            await copy.SaveAsync();
-
-            // An unnecessary write by the copy would cause this save to conflict.
-            Check(session.RemoveValue("Number") && !session.ContainsKey("Number"), "The key was not removed.");
-            await session.SaveAsync();
-            copy = await LoadAsync(peer, session.ID);
-            Check(copy.Count == 9 && !copy.ContainsKey("Number"), "Removal was not persisted.");
-            copy.Clear();
-            Check(copy.IsModified && copy.Count == 0, "Clear did not mark changes.");
-            await copy.SaveAsync();
-            Check((await LoadAsync(peer, session.ID)).Count == 0, "Clear removed the session or left values.");
-            copy.Clear();
-            Check(!copy.IsModified, "Clearing an empty session caused an edit.");
         }
 
         /// <summary>
-        /// Verifies conflicts between independent callers and rejects stale versions after ID reuse.
+        /// Verifies the SQL session contract and automatic cleanup on a shared table.
         /// </summary>
-        /// <param name="owner">First manager.</param>
-        /// <param name="peer">Second manager.</param>
-        /// <returns>The completed concurrency checks.</returns>
-        /// <exception cref="InvalidOperationException">An old version could modify a different session.</exception>
-        private static async Task CheckConflictAsync(BlueprintSessionManager owner, BlueprintSessionManager peer)
+        /// <param name="connectionString">SQL Server connection for the test.</param>
+        /// <param name="databaseName">Dedicated database created by the runner.</param>
+        /// <returns>The completion of the SQL checks.</returns>
+        private static async Task CheckSqlSessionsAsync(string connectionString, string databaseName)
         {
-            BlueprintSession first = await LoadAsync(owner, "150");
-            BlueprintSession stale = await LoadAsync(peer, "150");
-            first.SetValue("Winner", 1);
-            stale.SetValue("Loser", 2);
-            await first.SaveAsync();
-            await ExpectAsync<DBConcurrencyException>(() => stale.SaveAsync());
-            await ExpectAsync<DBConcurrencyException>(() => stale.DeleteAsync());
-            Check(stale.IsModified && stale.GetInt("Loser") == 2, "A failed save discarded changes.");
-            BlueprintSession saved = await LoadAsync(peer, first.ID);
-            Check(saved.GetInt("Winner") == 1 && !saved.ContainsKey("Loser"), "A stale update replaced the winner.");
-            await first.DeleteAsync();
-            await owner.CreateSessionAsync("Guest", first.ID);
-            saved.SetValue("Stale", true);
-            await ExpectAsync<DBConcurrencyException>(() => saved.SaveAsync());
-            Check((await LoadAsync(peer, first.ID)).Count == 0, "A stale writer changed the new reservation.");
-        }
-
-        /// <summary>
-        /// Checks renewals, absolute deadlines, reuse of expired IDs and scheduled cleanup.
-        /// </summary>
-        /// <param name="clock">Clock shared by both managers.</param>
-        /// <param name="owner">First manager.</param>
-        /// <param name="peer">Second manager.</param>
-        /// <returns>The completed expiration checks.</returns>
-        /// <exception cref="InvalidOperationException">An expiration invariant failed.</exception>
-        private static async Task CheckExpirationAsync(TestClock clock, BlueprintSessionManager owner, BlueprintSessionManager peer)
-        {
-            BlueprintSession original = await owner.CreateSessionAsync("Guest", "deadline");
-            DateTime start = original.CreatedAtUTC;
-            Check(start.Kind == DateTimeKind.Utc && original.ExpiresAtUTC == start.AddMinutes(10), "Wrong UTC deadline.");
-            clock.Advance(2);
-            Check((await LoadAsync(peer, original.ID)).ExpiresAtUTC == original.ExpiresAtUTC, "Refreshed too early.");
-            clock.Advance(1);
-            BlueprintSession refreshed = await LoadAsync(peer, original.ID);
-            Check(refreshed.ExpiresAtUTC == start.AddMinutes(13) && refreshed.LastModifiedUTC == start, "Renewal changed the data timestamp.");
-            clock.Advance(8);
-            original.SetValue("Count", 1);
-            await original.SaveAsync();
-            Check(original.LastModifiedUTC == start.AddMinutes(11) && original.ExpiresAtUTC == start.AddMinutes(18), "Absolute deadline drifted.");
-            clock.Advance(7);
-            Check(await peer.LoadSessionAsync("Guest", original.ID) == null, "Expired session is visible.");
-            original.SetValue("Count", 2);
-            await ExpectAsync<DBConcurrencyException>(() => original.SaveAsync());
-            BlueprintSession replacement = await peer.CreateSessionAsync("Guest", original.ID);
-            Check(replacement.Count == 0 && replacement.CreatedAtUTC == start.AddMinutes(18), "Expired ID was not reclaimed.");
-            Check(await owner.DeleteExpiredAsync() == 1, "Manual cleanup count is incorrect.");
-            clock.Advance(10);
-            Check(await owner.LoadSessionAsync("Guest", replacement.ID) == null, "Idle deadline was ignored.");
-            replacement.SetValue("Expired", true);
-            await ExpectAsync<DBConcurrencyException>(() => replacement.SaveAsync());
-            using (BlueprintBackgroundTaskManager tasks = new BlueprintBackgroundTaskManager())
+            using (SqlSessionManager sqlFirst = new SqlSessionManager(connectionString, databaseName))
             {
-                tasks.Start();
-                owner.RegisterCleanupTask(tasks, TimeSpan.FromHours(1));
-                tasks.getTask("Blueprint.Sessions.Cleanup").Run();
+                using (SqlSessionManager sqlSecond = new SqlSessionManager(connectionString, databaseName))
+                {
+                    await Task.WhenAll(sqlFirst.InitializeAsync(), sqlSecond.InitializeAsync());
+                    await CheckContractAsync(sqlFirst, sqlSecond);
+                    await CheckSqlStorageAsync(sqlFirst, sqlSecond, connectionString, databaseName);
+                    await CheckSqlExpirationAsync(sqlFirst, sqlSecond, connectionString, databaseName);
+                }
             }
-            Check(await peer.DeleteExpiredAsync() == 0, "The cleanup task left expired records.");
-            Check(await peer.LoadSessionAsync("User", "150") != null, "Cleanup removed an active session.");
         }
 
         /// <summary>
-        /// Starts reservations and edits together, using separate handles and provider instances.
+        /// Checks binary payload size, table isolation and reusing a quoted table name.
+        /// </summary>
+        /// <param name="first">Manager that creates the session.</param>
+        /// <param name="second">Other manager using the default table.</param>
+        /// <param name="connectionString">SQL Server connection for the test.</param>
+        /// <param name="databaseName">Dedicated test database.</param>
+        /// <returns>The completion of the SQL storage checks.</returns>
+        /// <exception cref="InvalidOperationException">A SQL storage check failed.</exception>
+        private static async Task CheckSqlStorageAsync(SqlSessionManager first, SqlSessionManager second,
+            string connectionString, string databaseName)
+        {
+            string payload = new string('λ', 9000);
+            using (BlueprintSession original = await first.SessionStartAsync())
+            {
+                original.setValue("Payload", payload);
+                await original.CommitAsync();
+                using (BlueprintSession loaded = await second.SessionStartAsync(original.SessionID))
+                {
+                    Check(loaded.getString("Payload") == payload, "Large session data was truncated.");
+                    Check(loaded.CreatedAtUTC == original.CreatedAtUTC && loaded.CreatedAtUTC.Kind == DateTimeKind.Utc &&
+                        loaded.ExpiresAtUTC.Kind == DateTimeKind.Utc, "SQL timestamps changed or lost their UTC kind.");
+                    Check(loaded.CreatedAtUTC.Ticks % TimeSpan.TicksPerSecond == 0 &&
+                        loaded.ExpiresAtUTC.Ticks % TimeSpan.TicksPerSecond == 0, "SQL timestamps contain fractional seconds.");
+                }
+
+                using (SqlSessionManager other = new SqlSessionManager(connectionString, databaseName, "Sessions]Other", TimeSpan.FromMilliseconds(1500)))
+                {
+                    using (BlueprintSession isolated = await other.SessionStartAsync(original.SessionID))
+                    {
+                        Check(isolated.IsNew && isolated.SessionID != original.SessionID && isolated.Count == 0, "Session crossed tables.");
+                        Check(isolated.ExpiresAtUTC - isolated.CreatedAtUTC == TimeSpan.FromSeconds(2), "Fractional timeout did not round up.");
+                        using (SqlSessionManager reopened = new SqlSessionManager(connectionString, databaseName, other.TableName))
+                        {
+                            Check(await reopened.SessionDestroyAsync(isolated.SessionID), "Could not reopen the custom table.");
+                        }
+                    }
+                }
+                Check(await first.SessionDestroyAsync(original.SessionID), "Lost the default table session.");
+            }
+        }
+
+        /// <summary>
+        /// Moves only the test row's deadline to exercise renewal and expiry against the database clock.
+        /// </summary>
+        /// <param name="first">Manager that creates the session.</param>
+        /// <param name="second">Other manager using the default table.</param>
+        /// <param name="connectionString">SQL Server connection for the test.</param>
+        /// <param name="databaseName">Dedicated test database.</param>
+        /// <returns>The completion of the SQL expiration checks.</returns>
+        /// <exception cref="InvalidOperationException">A deadline or cleanup check failed.</exception>
+        /// <exception cref="SqlException">The test database operation failed.</exception>
+        private static async Task CheckSqlExpirationAsync(SqlSessionManager first, SqlSessionManager second,
+            string connectionString, string databaseName)
+        {
+            SqlConnectionStringBuilder builder = new SqlConnectionStringBuilder(connectionString) { InitialCatalog = databaseName };
+            using (SqlConnection connection = new SqlConnection(builder.ConnectionString))
+            {
+                await connection.OpenAsync();
+                using (SqlCommand schema = connection.CreateCommand())
+                {
+                    schema.CommandText = """
+                        SELECT COUNT(*) FROM sys.columns
+                        WHERE object_id = OBJECT_ID(N'dbo.BlueprintSessions')
+                          AND name IN (N'CreatedAtUTC', N'ExpiresAtUTC')
+                          AND system_type_id = TYPE_ID(N'datetime2') AND scale = 0;
+                        """;
+                    Check(await schema.ExecuteScalarAsync() is 2, "Both session timestamps must use datetime2(0).");
+                }
+
+                using (BlueprintSession original = await first.SessionStartAsync())
+                {
+                    Check(original.ExpiresAtUTC - original.CreatedAtUTC == first.SessionTimeout, "Incorrect initial timeout.");
+                    using (BlueprintSession early = await second.SessionStartAsync(original.SessionID))
+                    {
+                        Check(early.ExpiresAtUTC == original.ExpiresAtUTC, "SQL renewed too soon.");
+                    }
+
+                    using (SqlCommand command = connection.CreateCommand())
+                    {
+                        command.CommandText = """
+                            UPDATE dbo.BlueprintSessions SET ExpiresAtUTC = DATEADD(MINUTE, @minutes, SYSUTCDATETIME())
+                            WHERE SessionID = @id;
+                            """;
+                        command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = Guid.Parse(original.SessionID);
+                        SqlParameter minutes = command.Parameters.Add("@minutes", SqlDbType.Int);
+                        minutes.Value = 1;
+                        Check(await command.ExecuteNonQueryAsync() == 1, "Failed to make the session due for renewal.");
+                        using (BlueprintSession due = await second.SessionStartAsync(original.SessionID))
+                        {
+                            Check(!due.IsNew && due.ExpiresAtUTC >= original.ExpiresAtUTC, "SQL renewal failed.");
+                        }
+                        original.setValue("Key", 1);
+                        await original.CommitAsync();
+                        using (BlueprintSession saved = await second.SessionStartAsync(original.SessionID))
+                        {
+                            Check(original.ExpiresAtUTC == saved.ExpiresAtUTC && saved.getInt("Key") == 1, "SQL commit metadata mismatch.");
+                        }
+                        minutes.Value = 0;
+                        Check(await command.ExecuteNonQueryAsync() == 1, "Failed to expire the session.");
+                    }
+
+                    original.setValue("Key", 2);
+                    await ExpectAsync<DBConcurrencyException>(() => original.CommitAsync());
+                    using (BlueprintSession fresh = await second.SessionStartAsync(original.SessionID))
+                    {
+                        Check(fresh.IsNew && fresh.SessionID != original.SessionID && fresh.Count == 0, "Expired SQL session was reused.");
+                        using (SqlCommand remaining = connection.CreateCommand())
+                        {
+                            remaining.CommandText = "SELECT COUNT(*) FROM dbo.BlueprintSessions WHERE SessionID = @id;";
+                            remaining.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = Guid.Parse(original.SessionID);
+                            await Task.Delay(first.CleanupInterval);
+                            using (CancellationTokenSource timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+                            {
+                                while (await remaining.ExecuteScalarAsync(timeout.Token) is 1)
+                                {
+                                    await Task.Delay(250, timeout.Token);
+                                }
+                            }
+                        }
+                        Check(await second.SessionDestroyAsync(fresh.SessionID), "SQL cleanup deleted an active session.");
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Applies the same session contract to memory and SQL Server.
         /// </summary>
         /// <param name="first">First manager.</param>
-        /// <param name="second">Second manager.</param>
-        /// <returns>The completed parallel checks.</returns>
-        /// <exception cref="InvalidOperationException">A contested reservation or write had multiple winners or none.</exception>
-        private static async Task CheckParallelRequestsAsync(BlueprintSessionManager first, BlueprintSessionManager second)
+        /// <param name="second">Other manager sharing the store.</param>
+        /// <returns>The completion of the shared contract checks.</returns>
+        /// <exception cref="InvalidOperationException">A session contract check failed.</exception>
+        private static async Task CheckContractAsync(BlueprintSessionManager first, BlueprintSessionManager second)
         {
-            const int REQUEST_COUNT = 8;
+            string unknown = Guid.NewGuid().ToString("D");
+            string id;
+            using (BlueprintSession guest = await first.SessionStartAsync(unknown))
+            {
+                id = guest.SessionID;
+                Check(id != unknown && Guid.TryParseExact(id, "D", out _), "The manager adopted a client-supplied ID.");
+                Check(guest.IsNew && guest.Count == 0 && !guest.IsModified, "Incorrect initial state.");
+                await guest.CommitAsync();
+                if (first is TestManager memory)
+                {
+                    Check(memory.Writes == 0, "A clean copy reached storage.");
+                }
+                guest.setValue("uncommitted", "discard");
+            }
+
+            using (BlueprintSession session = await second.SessionStartAsync(id))
+            {
+                Check(!session.IsNew && session.SessionID == id && session.Count == 0, "Disposal saved an edit or lost the reservation.");
+                Check(session.getInt("UserID") == 0 && session.getString("missing", "default") == "default", "Incorrect defaults.");
+                session.setValue("UserID", 152);
+                session.setValue("Name", "Καλημέρα 🌍");
+                session.setValue("name", string.Empty);
+                session.setValue("Number", long.MaxValue);
+                session.setValue("Price", 123456789.01234567890123456789m);
+                session.setValue("Enabled", true);
+                Expect<ArgumentException>(() => session.setValue("bad", new object()));
+                Expect<InvalidCastException>(() => session.getLong("UserID"));
+                await ExpectAsync<OperationCanceledException>(() => session.CommitAsync(new CancellationToken(true)));
+                Check(session.IsModified, "Cancellation lost pending changes.");
+                if (second is TestManager beforeWrite)
+                {
+                    Check(beforeWrite.Writes == 0, "Cancellation changed the stored session.");
+                }
+                await session.CommitAsync();
+                session.setValue("Enabled", true);
+                Check(!session.Remove("absent") && !session.IsModified, "No-op edits marked the session dirty.");
+                await session.CommitAsync();
+                if (second is TestManager afterWrite)
+                {
+                    Check(afterWrite.Writes == 1, "Expected one write for all values.");
+                }
+            }
+
+            using (BlueprintSession current = await first.SessionStartAsync(id))
+            {
+                Check(current.Count == 6 && current.getInt("UserID") == 152, "The ID did not round-trip.");
+                Check(current.getString("Name") == "Καλημέρα 🌍" && current.getString("name") == "", "Case-sensitive text mismatch.");
+                Check(current.getLong("Number") == long.MaxValue && current.getBool("Enabled"), "Long or Boolean mismatch.");
+                Check(current.getDecimal("Price") == 123456789.01234567890123456789m, "Decimal mismatch.");
+                Check(current.Remove("Name"), "Removal failed.");
+                await current.CommitAsync();
+                current.Clear();
+                await current.CommitAsync();
+            }
+
+            using (BlueprintSession cleared = await first.SessionStartAsync(id))
+            {
+                Check(cleared.Count == 0 && cleared.SessionID == id, "Clear did not preserve the empty session.");
+            }
+
+            await CheckWritersAsync(first, second, id);
+            using (BlueprintSession stale = await second.SessionStartAsync(id))
+            {
+                Check(await first.SessionDestroyAsync(id), "Failed to delete the session.");
+                Check(!await second.SessionDestroyAsync(id), "The same session was deleted twice.");
+                stale.setValue("UserID", 1);
+                await ExpectAsync<DBConcurrencyException>(() => stale.CommitAsync());
+                Check(stale.IsModified, "Failed commit lost pending edits.");
+            }
+            using (BlueprintSession replacement = await first.SessionStartAsync(id))
+            {
+                Check(replacement.IsNew && replacement.SessionID != id && replacement.Count == 0, "Destroyed session was reused.");
+                await first.SessionDestroyAsync(replacement.SessionID);
+            }
+        }
+
+        /// <summary>
+        /// Releases eight callers that loaded the same version before any writer started.
+        /// </summary>
+        /// <param name="first">First manager.</param>
+        /// <param name="second">Other manager sharing the store.</param>
+        /// <param name="id">Active session identifier.</param>
+        /// <returns>The completion of the writes and the verification read.</returns>
+        /// <exception cref="InvalidOperationException">More or fewer than one writer succeeded.</exception>
+        private static async Task CheckWritersAsync(BlueprintSessionManager first, BlueprintSessionManager second, string id)
+        {
             TaskCompletionSource release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             List<Task<bool>> attempts = new List<Task<bool>>();
-            for (int i = 0; i < REQUEST_COUNT; i++)
+            try
             {
-                attempts.Add(TryReserveAsync(i % 2 == 0 ? first : second, release.Task));
+                for (int index = 0; index < 8; index++)
+                {
+                    BlueprintSessionManager manager = index % 2 == 0 ? first : second;
+                    BlueprintSession copy = await manager.SessionStartAsync(id);
+                    attempts.Add(TryCommitAsync(copy, index, release.Task));
+                }
             }
-
-            release.SetResult();
+            finally
+            {
+                release.SetResult();
+            }
             bool[] results = await Task.WhenAll(attempts);
-            Check(results.Count(success => success) == 1, "The same key was not reserved exactly once.");
-
-            attempts.Clear();
-            release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            for (int i = 0; i < REQUEST_COUNT; i++)
-            {
-                BlueprintSession copy = await LoadAsync(i % 2 == 0 ? first : second, "contested");
-                copy.SetValue("Writer", i);
-                attempts.Add(TryCommitAsync(copy, release.Task));
-            }
-
-            release.SetResult();
-            results = await Task.WhenAll(attempts);
             Check(results.Count(success => success) == 1, "The same version was not committed exactly once.");
-            BlueprintSession winner = await LoadAsync(second, "contested");
-            Check(winner.GetInt("Writer") == Array.IndexOf(results, true), "The stored data did not match the successful writer.");
-            await winner.DeleteAsync();
-        }
-
-        /// <summary>
-        /// Attempts to reserve one common ID after all contenders are ready.
-        /// </summary>
-        /// <param name="manager">Manager for this request.</param>
-        /// <param name="start">The shared release signal.</param>
-        /// <returns>True for the winning reservation.</returns>
-        private static async Task<bool> TryReserveAsync(BlueprintSessionManager manager, Task start)
-        {
-            await start;
-            try
+            using (BlueprintSession saved = await first.SessionStartAsync(id))
             {
-                await manager.CreateSessionAsync("Guest", "contested");
-                return true;
-            }
-            catch (InvalidOperationException)
-            {
-                return false;
+                Check(saved.getInt("Writer", -1) == Array.IndexOf(results, true), "The stored writer did not match the winner.");
             }
         }
 
         /// <summary>
-        /// Attempts to write a private working copy after all competitors have loaded the same version.
+        /// Attempts one write once all working copies are ready.
         /// </summary>
-        /// <param name="copy">The request's session.</param>
-        /// <param name="start">The shared release signal.</param>
-        /// <returns>True for the winning save.</returns>
-        private static async Task<bool> TryCommitAsync(BlueprintSession copy, Task start)
+        /// <param name="copy">Independent working copy owned by this writer.</param>
+        /// <param name="index">Writer number.</param>
+        /// <param name="start">Signal to begin writing.</param>
+        /// <returns>True when the version was accepted.</returns>
+        private static async Task<bool> TryCommitAsync(BlueprintSession copy, int index, Task start)
         {
-            await start;
-            try
+            using (BlueprintSession session = copy)
             {
-                await copy.SaveAsync();
-                return true;
-            }
-            catch (DBConcurrencyException) when (copy.IsModified)
-            {
-                return false;
+                session.setValue("Writer", index);
+                await start;
+                try
+                {
+                    await session.CommitAsync();
+                    return true;
+                }
+                catch (DBConcurrencyException)
+                {
+                    return false;
+                }
             }
         }
 
         /// <summary>
-        /// Registers two sectors with different expiration rules.
+        /// Verifies the renewal threshold, expiration boundary and automatic cleanup.
         /// </summary>
-        /// <param name="store">Store shared by both sectors.</param>
-        /// <param name="clock">Time source for deterministic checks.</param>
-        /// <returns>A configured manager.</returns>
-        private static BlueprintSessionManager CreateManager(AbstractSessionStore store, TimeProvider clock)
+        /// <param name="first">Manager that creates the session.</param>
+        /// <param name="second">Manager that reads the session.</param>
+        /// <param name="clock">Clock shared by both managers.</param>
+        /// <returns>A task that completes after the expiration and cleanup checks.</returns>
+        /// <exception cref="InvalidOperationException">A deadline or cleanup count was incorrect.</exception>
+        private static async Task CheckExpirationAsync(TestManager first, TestManager second, TestClock clock)
         {
-            BlueprintSessionManager manager = new BlueprintSessionManager(clock);
-            manager.RegisterSector(new BlueprintSessionSector("Guest", store, TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(18), TimeSpan.FromMinutes(3)));
-            manager.RegisterSector(new BlueprintSessionSector("User", store, TimeSpan.FromHours(1)));
-            return manager;
-        }
+            using (BlueprintSession original = await first.SessionStartAsync())
+            {
+                DateTime initial = original.ExpiresAtUTC;
+                clock.Advance(4);
+                using (BlueprintSession early = await second.SessionStartAsync(original.SessionID))
+                {
+                    Check(early.ExpiresAtUTC == initial, "Renewed too soon.");
+                }
+                clock.Advance(1);
+                using (BlueprintSession due = await second.SessionStartAsync(original.SessionID))
+                {
+                    Check(due.ExpiresAtUTC == initial.AddMinutes(5), "Missed renewal boundary.");
+                }
 
-        /// <summary>
-        /// Requires an active guest session.
-        /// </summary>
-        /// <param name="manager">The manager to read through.</param>
-        /// <param name="id">Guest ID.</param>
-        /// <returns>The loaded copy.</returns>
-        /// <exception cref="InvalidOperationException">The record was missing.</exception>
-        private static async Task<BlueprintSession> LoadAsync(BlueprintSessionManager manager, string id)
-        {
-            return await manager.LoadSessionAsync("Guest", id) ?? throw new InvalidOperationException("The guest session is missing.");
+                original.setValue("Key", 1);
+                await original.CommitAsync();
+                Check(!original.IsNew && original.ExpiresAtUTC == initial.AddMinutes(5), "Commit did not update metadata.");
+                clock.Advance(30);
+                original.setValue("Key", 2);
+                await ExpectAsync<DBConcurrencyException>(() => original.CommitAsync());
+                using (BlueprintSession fresh = await second.SessionStartAsync(original.SessionID))
+                {
+                    Check(fresh.IsNew && fresh.SessionID != original.SessionID && fresh.Count == 0, "Expired ID was reused.");
+                    Task<long> cleanup = await Task.WhenAny(first.fCleanup.Task, second.fCleanup.Task)
+                        .WaitAsync(first.CleanupInterval + TimeSpan.FromSeconds(10));
+                    long deleted = await cleanup;
+                    Check(deleted == 1 && !await second.SessionDestroyAsync(original.SessionID), "Automatic cleanup missed the expired row.");
+                    Check(await second.SessionDestroyAsync(fresh.SessionID), "Cleanup deleted an active session.");
+                }
+            }
         }
 
         /// <summary>
@@ -392,11 +478,142 @@ namespace Blueprint.Tests.Sessions
         }
 
         /// <summary>
+        /// Models atomic storage operations for tests without adding a production provider.
+        /// </summary>
+        private sealed class TestManager : BlueprintSessionManager
+        {
+            internal readonly TaskCompletionSource<long> fCleanup = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+            private readonly Dictionary<Guid, SessionRow> fRows;
+            private readonly TestClock fClock;
+            private int fInitializations;
+            private int fWrites;
+
+            /// <summary>
+            /// Shares stored rows and time with peer instances.
+            /// </summary>
+            /// <param name="rows">Test data protected by a common lock.</param>
+            /// <param name="clock">Clock for expiration checks.</param>
+            internal TestManager(Dictionary<Guid, SessionRow> rows, TestClock clock)
+            {
+                fRows = rows;
+                fClock = clock;
+            }
+
+            /// <inheritdoc/>
+            protected override Task InitializeStorageAsync()
+            {
+                fInitializations++;
+                return Task.CompletedTask;
+            }
+
+            /// <inheritdoc/>
+            protected override Task<(DateTime CreatedAtUTC, DateTime ExpiresAtUTC)?> CreateSessionAsync(
+                Guid sessionID, CancellationToken cancellationToken)
+            {
+                lock (fRows)
+                {
+                    DateTime now = fClock.GetUtcNow();
+                    DateTime expires = now.Add(SessionTimeout);
+                    bool created = fRows.TryAdd(sessionID, (Array.Empty<byte>(), 0, now, expires));
+                    return Task.FromResult<(DateTime, DateTime)?>(created ? (now, expires) : null);
+                }
+            }
+
+            /// <inheritdoc/>
+            protected override Task<SessionRow?> LoadSessionAsync(Guid sessionID, CancellationToken cancellationToken)
+            {
+                lock (fRows)
+                {
+                    DateTime nowUTC = fClock.GetUtcNow();
+                    if (!fRows.TryGetValue(sessionID, out SessionRow row) || row.ExpiresAtUTC <= nowUTC)
+                    {
+                        return Task.FromResult<SessionRow?>(null);
+                    }
+                    DateTime expiresAtUTC = nowUTC.Add(SessionTimeout);
+                    if (row.ExpiresAtUTC <= expiresAtUTC.Subtract(RefreshInterval) && row.ExpiresAtUTC < expiresAtUTC)
+                    {
+                        row.ExpiresAtUTC = expiresAtUTC;
+                        fRows[sessionID] = row;
+                    }
+                    return Task.FromResult<SessionRow?>(row);
+                }
+            }
+
+            /// <inheritdoc/>
+            protected override Task<(long DataVersion, DateTime ExpiresAtUTC)?> CommitSessionAsync(
+                Guid sessionID, long expectedVersion, byte[] data, CancellationToken cancellationToken)
+            {
+                lock (fRows)
+                {
+                    DateTime nowUTC = fClock.GetUtcNow();
+                    if (!fRows.TryGetValue(sessionID, out SessionRow row) || row.Version != expectedVersion || row.ExpiresAtUTC <= nowUTC)
+                    {
+                        return Task.FromResult<(long, DateTime)?>(null);
+                    }
+                    DateTime expiresAtUTC = nowUTC.Add(SessionTimeout);
+                    fWrites++;
+                    fRows[sessionID] = (data, row.Version + 1, row.CreatedAtUTC, expiresAtUTC);
+                    return Task.FromResult<(long, DateTime)?>((row.Version + 1, expiresAtUTC));
+                }
+            }
+
+            /// <inheritdoc/>
+            protected override Task<bool> DeleteSessionAsync(Guid sessionID, CancellationToken cancellationToken)
+            {
+                lock (fRows)
+                {
+                    return Task.FromResult(fRows.Remove(sessionID));
+                }
+            }
+
+            /// <inheritdoc/>
+            protected override Task<long> DeleteExpiredSessionsCoreAsync(CancellationToken cancellationToken)
+            {
+                lock (fRows)
+                {
+                    DateTime nowUTC = fClock.GetUtcNow();
+                    Guid[] expired = fRows.Where(pair => pair.Value.ExpiresAtUTC <= nowUTC).Select(pair => pair.Key).ToArray();
+                    foreach (Guid id in expired)
+                    {
+                        fRows.Remove(id);
+                    }
+                    if (expired.Length > 0)
+                    {
+                        fCleanup.TrySetResult(expired.LongLength);
+                    }
+                    return Task.FromResult(expired.LongLength);
+                }
+            }
+
+            /// <summary>
+            /// Number of times the storage initializer ran.
+            /// </summary>
+            internal int Initializations
+            {
+                get
+                {
+                    return fInitializations;
+                }
+            }
+
+            /// <summary>
+            /// Number of successful data writes through this instance.
+            /// </summary>
+            internal int Writes
+            {
+                get
+                {
+                    return fWrites;
+                }
+            }
+        }
+
+        /// <summary>
         /// Supplies a reproducible UTC instant with sub-millisecond precision.
         /// </summary>
-        private sealed class TestClock : TimeProvider
+        private sealed class TestClock
         {
-            private DateTimeOffset fNow = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero).AddTicks(1234567);
+            private long fTicks = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddTicks(1234567).Ticks;
 
             /// <summary>
             /// Moves the test clock forward.
@@ -404,16 +621,16 @@ namespace Blueprint.Tests.Sessions
             /// <param name="minutes">Elapsed minutes.</param>
             public void Advance(int minutes)
             {
-                fNow = fNow.AddMinutes(minutes);
+                Interlocked.Add(ref fTicks, TimeSpan.FromMinutes(minutes).Ticks);
             }
 
             /// <summary>
             /// Gets the current test instant.
             /// </summary>
             /// <returns>UTC test time.</returns>
-            public override DateTimeOffset GetUtcNow()
+            public DateTime GetUtcNow()
             {
-                return fNow;
+                return new DateTime(Interlocked.Read(ref fTicks), DateTimeKind.Utc);
             }
         }
     }

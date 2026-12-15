@@ -30,7 +30,7 @@ namespace Blueprint.Tests
                 {
                     return new BlueprintTest_DefaultForeignKey(connectionString);
                 }),
-            ("Session Test", "Checks typed values, expiration, concurrent writes and cleanup in memory and SQL Server.",
+            ("Session Test", "Checks session values, expiration, concurrent commits and cleanup in memory and on SQL Server.",
                 delegate(string connectionString)
                 {
                     return new BlueprintTest_Sessions(connectionString);

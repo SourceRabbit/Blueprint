@@ -43,9 +43,25 @@ namespace Blueprint.BackgroundTasks
             fSchedule = schedule.ConfigureRegistration(runOnRegistration);
         }
 
-        /// <summary>Performs the task's work.</summary>
-        /// <remarks>The implementation contains only the work and completes before returning, without async void. The execution manager updates Status externally and handles exceptions.</remarks>
-        public abstract void Run();
+        /// <summary>
+        /// Performs synchronous work. Override this method for synchronous tasks or RunAsync for asynchronous tasks.
+        /// </summary>
+        /// <exception cref="NotSupportedException">The task does not provide a synchronous implementation.</exception>
+        public virtual void Run()
+        {
+            throw new NotSupportedException("This task does not implement Run. Use RunAsync for asynchronous tasks.");
+        }
+
+        /// <summary>
+        /// Runs the task to completion. The default implementation invokes the synchronous Run override.
+        /// </summary>
+        /// <returns>A task representing all work for this execution.</returns>
+        /// <exception cref="NotSupportedException">Neither Run nor RunAsync is implemented.</exception>
+        public virtual Task RunAsync()
+        {
+            Run();
+            return Task.CompletedTask;
+        }
 
         /// <summary>The fixed task name.</summary>
         public string Name

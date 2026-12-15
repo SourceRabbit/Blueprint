@@ -61,8 +61,9 @@ This manual describes the consumer API available in this repository. Examples ta
 
 ## Blueprint Sessions
 
-- [BlueprintSessionManager](Sessions/Sessions-Overview.md) explains how to create, load, edit and expire sessions.
-  - [Storage providers](Sessions/Sessions-Overview.md#storage-providers) describes in-memory sessions and shared sessions on SQL Server.
+- [BlueprintSessionManager](Sessions/Sessions-Overview.md) explains how to open, edit, commit and destroy sessions.
+  - [SqlSessionManager](Sessions/Sessions-Overview.md#sql-server) shares sessions across application instances using SQL Server.
+  - [Implement a provider](Sessions/Sessions-Overview.md#implement-a-provider) covers the storage operations and version checks.
 
 <sub>[Full index](Sessions/Sessions.md)</sub>
 

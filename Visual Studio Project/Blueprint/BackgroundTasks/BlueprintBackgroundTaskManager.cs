@@ -270,10 +270,7 @@ namespace Blueprint.BackgroundTasks
             registration.fTask.Status = EBlueprintBackgroundTaskStatus.Running;
             try
             {
-                _ = Task.Run(delegate
-                {
-                    ExecuteTask(registration.fTask, completion);
-                });
+                _ = Task.Run(() => ExecuteTaskAsync(registration.fTask, completion));
                 return true;
             }
             catch
@@ -284,16 +281,19 @@ namespace Blueprint.BackgroundTasks
             }
         }
 
-        /// <summary>Runs the task and failure notification outside locks, always resetting its status.</summary>
+        /// <summary>
+        /// Awaits the full execution and reports failures outside locks before resetting the task's status.
+        /// </summary>
         /// <param name="task">The task to execute.</param>
         /// <param name="completion">The completion signal awaited by removal and shutdown.</param>
-        private void ExecuteTask(BlueprintBackgroundTask task, TaskCompletionSource completion)
+        /// <returns>A task that completes after the execution and failure notification finish.</returns>
+        private async Task ExecuteTaskAsync(BlueprintBackgroundTask task, TaskCompletionSource completion)
         {
             bool previousContext = fIsExecutingCallback.Value;
             fIsExecutingCallback.Value = true;
             try
             {
-                task.Run();
+                await task.RunAsync().ConfigureAwait(false);
             }
             catch (Exception exception)
             {

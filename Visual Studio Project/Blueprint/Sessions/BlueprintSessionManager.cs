@@ -1,213 +1,478 @@
-// Copyright (c) 2026 Nikolaos Siatras
+﻿// Copyright (c) 2026 Nikolaos Siatras
 // SPDX-License-Identifier: MIT
 
-using Blueprint.BackgroundTasks;
-using Blueprint.BackgroundTasks.Schedule;
-using System.Collections.Concurrent;
+using System.Collections.ObjectModel;
+using System.Data;
+using System.Diagnostics;
 using System.Security.Cryptography;
-using Snapshot = Blueprint.Sessions.Stores.AbstractSessionStore.Snapshot;
+using System.Text;
 
 namespace Blueprint.Sessions
 {
     /// <summary>
-    /// Registers independent sectors and creates or loads sessions without an HTTP or global user context.
+    /// Creates independent session scopes over a shared store. The host owns the session ID between calls.
     /// </summary>
-    public sealed class BlueprintSessionManager
+    public abstract class BlueprintSessionManager : IDisposable
     {
-        private const int MAX_ID_LENGTH = 256;
+        private const byte FORMAT_VERSION = 1;
         private const int MAX_CREATION_ATTEMPTS = 3;
-        private readonly ConcurrentDictionary<string, BlueprintSessionSector> fSectors = new ConcurrentDictionary<string, BlueprintSessionSector>(StringComparer.Ordinal);
-        private readonly TimeProvider fClock;
+        private static readonly UTF8Encoding fEncoding = new UTF8Encoding(false, true);
+        private static readonly TimeSpan fCleanupInterval = TimeSpan.FromSeconds(30);
+        private readonly TimeSpan fSessionTimeout;
+        private readonly TimeSpan fRefreshInterval;
+        private readonly CancellationTokenSource fCleanupStop = new CancellationTokenSource();
+        private readonly object fInitializationLock = new object();
+        private Task? fInitialization;
+        private Thread? fCleanupThread;
+        // Working copies check disposal before committing outside the initialization lock.
+        private volatile bool fDisposed;
 
         /// <summary>
-        /// Creates an independent session manager.
+        /// Configures the idle deadline and minimum time between read renewals.
         /// </summary>
-        /// <param name="timeProvider">UTC time source. Defaults to the system clock.</param>
-        public BlueprintSessionManager(TimeProvider? timeProvider = null)
+        /// <param name="sessionTimeout">Idle timeout. Defaults to 30 minutes.</param>
+        /// <param name="refreshInterval">Defaults to five minutes, or zero for timeouts of five minutes or less.</param>
+        /// <exception cref="ArgumentOutOfRangeException">The timeout or refresh interval is invalid.</exception>
+        protected BlueprintSessionManager(TimeSpan? sessionTimeout = null, TimeSpan? refreshInterval = null)
         {
-            fClock = timeProvider ?? TimeProvider.System;
-        }
+            fSessionTimeout = sessionTimeout ?? TimeSpan.FromMinutes(30);
+            TimeSpan defaultInterval = TimeSpan.FromMinutes(5);
+            fRefreshInterval = refreshInterval ?? (fSessionTimeout > defaultInterval ? defaultInterval : TimeSpan.Zero);
 
-        /// <summary>
-        /// Registers one sector for the lifetime of this manager.
-        /// </summary>
-        /// <param name="sector">Immutable storage and expiration policy.</param>
-        /// <exception cref="ArgumentNullException">The sector is null.</exception>
-        /// <exception cref="InvalidOperationException">The name is already registered.</exception>
-        public void RegisterSector(BlueprintSessionSector sector)
-        {
-            ArgumentNullException.ThrowIfNull(sector);
-            if (!fSectors.TryAdd(sector.Name, sector))
+            if (fSessionTimeout <= TimeSpan.Zero)
             {
-                throw new InvalidOperationException($"Session sector '{sector.Name}' is already registered.");
+                throw new ArgumentOutOfRangeException(nameof(sessionTimeout));
+            }
+            if (fRefreshInterval < TimeSpan.Zero || fRefreshInterval >= fSessionTimeout)
+            {
+                throw new ArgumentOutOfRangeException(nameof(refreshInterval));
             }
         }
 
         /// <summary>
-        /// Checks for a registered case-sensitive sector name.
+        /// Shares one initialization attempt across callers and starts cleanup once storage is ready.
+        /// Failed attempts can be retried.
         /// </summary>
-        /// <param name="name">Name to look up.</param>
-        /// <returns>True when the sector is registered.</returns>
-        /// <exception cref="ArgumentNullException">The name is null.</exception>
-        public bool ContainsSector(string name)
+        /// <param name="cancellationToken">Cancels this caller's wait without canceling other callers.</param>
+        /// <returns>A task that completes when storage and the cleanup thread are ready.</returns>
+        /// <exception cref="ObjectDisposedException">The session manager has been disposed.</exception>
+        /// <exception cref="OperationCanceledException">The caller canceled the wait.</exception>
+        /// <exception cref="System.Data.Common.DbException">The provider could not initialize storage.</exception>
+        public Task InitializeAsync(CancellationToken cancellationToken = default)
         {
-            return fSectors.ContainsKey(name);
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (fInitializationLock)
+            {
+                ObjectDisposedException.ThrowIf(fDisposed, this);
+                if (fInitialization == null || fInitialization.IsCanceled || fInitialization.IsFaulted)
+                {
+                    fInitialization = InitializeManagerAsync();
+                }
+                return fInitialization.WaitAsync(cancellationToken);
+            }
         }
 
         /// <summary>
-        /// Atomically reserves an empty session. A collision never opens another caller's session.
+        /// Reserves an empty session with a new random identifier.
         /// </summary>
-        /// <param name="sectorName">Registered sector name.</param>
-        /// <param name="id">A trusted application ID, or null to generate a random 128-bit ID.</param>
-        /// <param name="cancellationToken">Cancels creation.</param>
-        /// <returns>The new handle with a persistent ID and no pending edits.</returns>
-        /// <exception cref="ArgumentException">The sector name is null or the supplied ID is invalid.</exception>
-        /// <exception cref="KeyNotFoundException">The sector is not registered.</exception>
-        /// <exception cref="InvalidOperationException">The supplied ID is active or random reservations repeatedly failed.</exception>
-        /// <exception cref="OperationCanceledException">Creation was canceled.</exception>
-        public async Task<BlueprintSession> CreateSessionAsync(string sectorName, string? id = null, CancellationToken cancellationToken = default)
+        /// <param name="cancellationToken">Cancellation of the operation.</param>
+        /// <returns>A disposable working copy of the new session.</returns>
+        /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
+        /// <exception cref="InvalidOperationException">No unique identifier could be reserved.</exception>
+        /// <exception cref="ObjectDisposedException">The session manager has been disposed.</exception>
+        /// <exception cref="System.Data.Common.DbException">Storage failed.</exception>
+        public Task<BlueprintSession> SessionStartAsync(CancellationToken cancellationToken = default)
         {
-            BlueprintSessionSector sector = getSector(sectorName);
-            if (id != null)
+            return SessionStartAsync(null, cancellationToken);
+        }
+
+        /// <summary>
+        /// Opens a working copy. An unrecognized client identifier is never reused for creation.
+        /// </summary>
+        /// <param name="sessionID">Previously issued identifier, or null for a new session.</param>
+        /// <param name="cancellationToken">Cancellation of the operation.</param>
+        /// <returns>The resumed or newly reserved session.</returns>
+        /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
+        /// <exception cref="InvalidOperationException">No unique identifier could be reserved.</exception>
+        /// <exception cref="InvalidDataException">The stored payload is invalid.</exception>
+        /// <exception cref="ObjectDisposedException">The session manager has been disposed.</exception>
+        /// <exception cref="System.Data.Common.DbException">Storage failed.</exception>
+        public async Task<BlueprintSession> SessionStartAsync(string? sessionID, CancellationToken cancellationToken = default)
+        {
+            await InitializeAsync(cancellationToken).ConfigureAwait(false);
+            if (sessionID?.Length == 36 && Guid.TryParseExact(sessionID, "D", out Guid id) && id != Guid.Empty)
             {
-                BlueprintSessionSector.ValidateKey(id, MAX_ID_LENGTH, nameof(id));
+                (byte[] Data, long Version, DateTime CreatedAtUTC, DateTime ExpiresAtUTC)? loaded =
+                    await LoadSessionAsync(id, cancellationToken).ConfigureAwait(false);
+                if (loaded.HasValue)
+                {
+                    return new BlueprintSession(id.ToString("D"), loaded.Value.CreatedAtUTC, loaded.Value.ExpiresAtUTC,
+                        false, loaded.Value.Version, Deserialize(loaded.Value.Data), CommitAsync);
+                }
             }
 
             for (int attempt = 0; attempt < MAX_CREATION_ATTEMPTS; attempt++)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                string candidate = id ?? new Guid(RandomNumberGenerator.GetBytes(16)).ToString("D");
-                DateTime now = fClock.GetUtcNow().UtcDateTime;
-                Snapshot snapshot = new Snapshot(Array.Empty<byte>(), Guid.NewGuid(), now, now, sector.CalculateExpiration(now, now));
-                if (await sector.Store.TrySaveAsync(sector.Name, candidate, null, snapshot, cancellationToken).ConfigureAwait(false))
+                Guid candidate = GenerateSessionID();
+                (DateTime CreatedAtUTC, DateTime ExpiresAtUTC)? created =
+                    await CreateSessionAsync(candidate, cancellationToken).ConfigureAwait(false);
+                if (created.HasValue)
                 {
-                    return new BlueprintSession(sector, candidate, fClock, snapshot, true);
-                }
-
-                if (id != null)
-                {
-                    throw new InvalidOperationException("This sector already has an active session with the supplied ID.");
+                    return new BlueprintSession(candidate.ToString("D"), created.Value.CreatedAtUTC, created.Value.ExpiresAtUTC, true, 0,
+                        ReadOnlyDictionary<string, object>.Empty, CommitAsync);
                 }
             }
-
-            throw new InvalidOperationException("Unable to reserve a unique session ID.");
+            throw new InvalidOperationException("Could not reserve a unique session identifier.");
         }
 
         /// <summary>
-        /// Loads an existing session, renewing its idle deadline only when the refresh interval has elapsed.
+        /// Revokes the identifier. Older working copies can no longer commit.
         /// </summary>
-        /// <param name="sectorName">Registered sector name.</param>
-        /// <param name="id">Case-sensitive ID to look up.</param>
-        /// <param name="cancellationToken">Cancels the read or renewal.</param>
-        /// <returns>A local working copy, or null when the key is missing or expired.</returns>
-        /// <exception cref="ArgumentException">The sector name is null or the ID is invalid.</exception>
-        /// <exception cref="KeyNotFoundException">The sector is not registered.</exception>
-        /// <exception cref="InvalidDataException">The stored payload is invalid.</exception>
-        /// <exception cref="OperationCanceledException">The read or renewal was canceled.</exception>
-        public async Task<BlueprintSession?> LoadSessionAsync(string sectorName, string id, CancellationToken cancellationToken = default)
+        /// <param name="sessionID">Identifier to revoke.</param>
+        /// <param name="cancellationToken">Cancellation of the operation.</param>
+        /// <returns>False for malformed or missing identifiers, otherwise the deletion result.</returns>
+        /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
+        /// <exception cref="ObjectDisposedException">The session manager has been disposed.</exception>
+        /// <exception cref="System.Data.Common.DbException">Storage failed.</exception>
+        public async Task<bool> SessionDestroyAsync(string sessionID, CancellationToken cancellationToken = default)
         {
-            BlueprintSessionSector sector = getSector(sectorName);
-            BlueprintSessionSector.ValidateKey(id, MAX_ID_LENGTH, nameof(id));
-            DateTime now = fClock.GetUtcNow().UtcDateTime;
-            Snapshot? snapshot = await sector.Store.ReadAsync(sector.Name, id, now, cancellationToken).ConfigureAwait(false);
-            if (snapshot == null)
+            ObjectDisposedException.ThrowIf(fDisposed, this);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (sessionID?.Length != 36 || !Guid.TryParseExact(sessionID, "D", out Guid id) || id == Guid.Empty)
             {
-                return null;
+                return false;
+            }
+            await InitializeAsync(cancellationToken).ConfigureAwait(false);
+            return await DeleteSessionAsync(id, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Removes sessions whose deadline has been reached.
+        /// </summary>
+        /// <param name="cancellationToken">Cancellation of the operation.</param>
+        /// <returns>The number of deleted records.</returns>
+        /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
+        /// <exception cref="ObjectDisposedException">The session manager has been disposed.</exception>
+        /// <exception cref="System.Data.Common.DbException">Storage failed.</exception>
+        internal async Task<long> DeleteExpiredSessionsAsync(CancellationToken cancellationToken = default)
+        {
+            await InitializeAsync(cancellationToken).ConfigureAwait(false);
+            return await DeleteExpiredSessionsCoreAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Stops cleanup, cancels any current pass and waits for the background thread to exit.
+        /// </summary>
+        public void Dispose()
+        {
+            Thread? thread;
+            lock (fInitializationLock)
+            {
+                if (fDisposed)
+                {
+                    return;
+                }
+                fDisposed = true;
+                thread = fCleanupThread;
             }
 
-            DateTime deadline = sector.CalculateExpiration(snapshot.CreatedAtUTC, now);
-            TimeSpan remaining = snapshot.ExpiresAtUTC - now;
-            if (deadline > snapshot.ExpiresAtUTC && remaining <= sector.IdleTimeout - sector.RefreshInterval)
+            try
             {
-                if (await sector.Store.TryRefreshAsync(sector.Name, id, snapshot, deadline, cancellationToken).ConfigureAwait(false))
+                fCleanupStop.Cancel();
+            }
+            finally
+            {
+                if (thread != null && thread != Thread.CurrentThread)
                 {
-                    snapshot = snapshot.WithExpiration(deadline);
+                    thread.Join();
                 }
-                else
+                fCleanupStop.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Prepares the provider's storage. Concurrent managers must be able to initialize the same store.
+        /// </summary>
+        /// <returns>A task that completes when the store is ready.</returns>
+        /// <exception cref="System.Data.Common.DbException">Storage initialization failed.</exception>
+        protected abstract Task InitializeStorageAsync();
+
+        /// <summary>
+        /// Atomically inserts an empty payload at version zero. Never overwrite another session.
+        /// </summary>
+        /// <param name="sessionID">New random identifier.</param>
+        /// <param name="cancellationToken">Cancellation of the insert.</param>
+        /// <returns>Creation and expiration from the storage clock, or null for a duplicate identifier.</returns>
+        protected abstract Task<(DateTime CreatedAtUTC, DateTime ExpiresAtUTC)?> CreateSessionAsync(
+            Guid sessionID, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Checks expiration using the storage clock and renews after RefreshInterval in the same call.
+        /// A renewal must preserve the data version and never shorten the deadline.
+        /// </summary>
+        /// <param name="sessionID">Identifier to look up.</param>
+        /// <param name="cancellationToken">Cancellation of the read.</param>
+        /// <returns>Payload, version, creation and effective expiration in UTC, or null for an absent or expired session.</returns>
+        protected abstract Task<(byte[] Data, long Version, DateTime CreatedAtUTC, DateTime ExpiresAtUTC)?> LoadSessionAsync(
+            Guid sessionID, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Atomically updates only a matching, unexpired row and advances its version. Never insert on a miss.
+        /// </summary>
+        /// <param name="sessionID">Identifier to update.</param>
+        /// <param name="expectedVersion">Required stored version.</param>
+        /// <param name="data">Complete, opaque payload.</param>
+        /// <param name="cancellationToken">Cancellation of the write.</param>
+        /// <returns>The stored version and UTC deadline, or null when the row changed, expired or was deleted.</returns>
+        protected abstract Task<(long DataVersion, DateTime ExpiresAtUTC)?> CommitSessionAsync(
+            Guid sessionID, long expectedVersion, byte[] data, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Deletes a row by identifier regardless of its version.
+        /// </summary>
+        /// <param name="sessionID">Identifier to delete.</param>
+        /// <param name="cancellationToken">Cancellation of the deletion.</param>
+        /// <returns>True if the row existed.</returns>
+        protected abstract Task<bool> DeleteSessionAsync(Guid sessionID, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Deletes rows that reached their deadline according to the storage clock.
+        /// </summary>
+        /// <param name="cancellationToken">Cancellation of the cleanup.</param>
+        /// <returns>Number of deleted rows.</returns>
+        protected abstract Task<long> DeleteExpiredSessionsCoreAsync(CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Prepares storage before starting the manager's single cleanup thread.
+        /// </summary>
+        /// <returns>The shared initialization attempt.</returns>
+        /// <exception cref="ObjectDisposedException">Shutdown began while storage was initializing.</exception>
+        /// <exception cref="System.Data.Common.DbException">Storage initialization failed.</exception>
+        private async Task InitializeManagerAsync()
+        {
+            await InitializeStorageAsync().ConfigureAwait(false);
+            lock (fInitializationLock)
+            {
+                ObjectDisposedException.ThrowIf(fDisposed, this);
+                Thread thread = new Thread(CleanupLoop)
                 {
-                    // Another request renewed, saved or deleted this snapshot between our read and renewal.
-                    snapshot = await sector.Store.ReadAsync(sector.Name, id, fClock.GetUtcNow().UtcDateTime, cancellationToken).ConfigureAwait(false);
-                    if (snapshot == null)
+                    IsBackground = true,
+                    Name = "Blueprint session cleanup"
+                };
+                // Lazy initialization can run inside a request. Do not retain its execution context.
+                thread.UnsafeStart();
+                fCleanupThread = thread;
+            }
+        }
+
+        /// <summary>
+        /// Waits between passes and serializes asynchronous cleanup on the dedicated background thread.
+        /// </summary>
+        private void CleanupLoop()
+        {
+            CancellationToken stop = fCleanupStop.Token;
+            while (!stop.IsCancellationRequested && !stop.WaitHandle.WaitOne(fCleanupInterval))
+            {
+                try
+                {
+                    // Only this dedicated thread waits for SQL. The next delay starts after completion.
+                    DeleteExpiredSessionsAsync(stop).GetAwaiter().GetResult();
+                }
+                catch (Exception exception)
+                {
+                    if (stop.IsCancellationRequested)
                     {
-                        return null;
+                        return;
+                    }
+                    Trace.TraceError("Session cleanup failed. The next pass will retry. {0}", exception);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Connects the working copy's commit delegate to the provider's conditional write.
+        /// </summary>
+        /// <param name="sessionID">Session identifier issued by this manager.</param>
+        /// <param name="expectedVersion">Version observed by the caller.</param>
+        /// <param name="values">Values to publish together.</param>
+        /// <param name="cancellationToken">Cancellation of the write.</param>
+        /// <returns>The next version and renewed deadline.</returns>
+        /// <exception cref="DBConcurrencyException">The row changed, expired or was deleted.</exception>
+        /// <exception cref="OperationCanceledException">The write was canceled.</exception>
+        private async Task<(long DataVersion, DateTime ExpiresAtUTC)> CommitAsync(string sessionID, long expectedVersion,
+            IReadOnlyDictionary<string, object> values, CancellationToken cancellationToken)
+        {
+            ObjectDisposedException.ThrowIf(fDisposed, this);
+            byte[] data = Serialize(values);
+            (long DataVersion, DateTime ExpiresAtUTC)? committed =
+                await CommitSessionAsync(Guid.ParseExact(sessionID, "D"), expectedVersion, data, cancellationToken).ConfigureAwait(false);
+            if (!committed.HasValue)
+            {
+                throw new DBConcurrencyException("The session changed, expired or was destroyed. Reload before applying further changes.");
+            }
+            return committed.Value;
+        }
+
+        /// <summary>
+        /// Generates a random identifier that fits a SQL Server uniqueidentifier.
+        /// </summary>
+        /// <returns>A new identifier with 128 random bits.</returns>
+        private static Guid GenerateSessionID()
+        {
+            return new Guid(RandomNumberGenerator.GetBytes(16));
+        }
+
+        /// <summary>
+        /// Encodes the format version followed by key, type and value records.
+        /// </summary>
+        /// <param name="values">Values from the working copy.</param>
+        /// <returns>Binary data, or an empty array for an empty session.</returns>
+        /// <exception cref="InvalidDataException">A value has no supported encoding.</exception>
+        /// <exception cref="EncoderFallbackException">A string contains invalid UTF-16.</exception>
+        private static byte[] Serialize(IReadOnlyDictionary<string, object> values)
+        {
+            if (values.Count == 0)
+            {
+                return Array.Empty<byte>();
+            }
+
+            using (MemoryStream stream = new MemoryStream())
+            {
+                using (BinaryWriter writer = new BinaryWriter(stream, fEncoding, leaveOpen: true))
+                {
+                    writer.Write(FORMAT_VERSION);
+                    foreach (KeyValuePair<string, object> pair in values)
+                    {
+                        writer.Write(pair.Key);
+                        switch (pair.Value)
+                        {
+                            case string text:
+                                writer.Write((byte)TypeCode.String);
+                                writer.Write(text);
+                                break;
+                            case int number:
+                                writer.Write((byte)TypeCode.Int32);
+                                writer.Write(number);
+                                break;
+                            case long largeNumber:
+                                writer.Write((byte)TypeCode.Int64);
+                                writer.Write(largeNumber);
+                                break;
+                            case bool flag:
+                                writer.Write((byte)TypeCode.Boolean);
+                                writer.Write(flag);
+                                break;
+                            case decimal amount:
+                                writer.Write((byte)TypeCode.Decimal);
+                                writer.Write(amount);
+                                break;
+                            default:
+                                throw new InvalidDataException("Unsupported session value type.");
+                        }
+                    }
+                }
+                return stream.ToArray();
+            }
+        }
+
+        /// <summary>
+        /// Restores exact types and rejects invalid records before returning the working copy.
+        /// </summary>
+        /// <param name="data">Payload returned by the provider.</param>
+        /// <returns>Case-sensitive session values.</returns>
+        /// <exception cref="InvalidDataException">The format or contents are invalid.</exception>
+        private static IReadOnlyDictionary<string, object> Deserialize(byte[] data)
+        {
+            if (data.Length == 0)
+            {
+                return ReadOnlyDictionary<string, object>.Empty;
+            }
+
+            Dictionary<string, object> values = new Dictionary<string, object>(StringComparer.Ordinal);
+            try
+            {
+                using (MemoryStream stream = new MemoryStream(data, writable: false))
+                {
+                    using (BinaryReader reader = new BinaryReader(stream, fEncoding))
+                    {
+                        if (reader.ReadByte() != FORMAT_VERSION)
+                        {
+                            throw new InvalidDataException("Unsupported session format.");
+                        }
+                        while (stream.Position < stream.Length)
+                        {
+                            string key = reader.ReadString();
+                            object value;
+                            switch ((TypeCode)reader.ReadByte())
+                            {
+                                case TypeCode.String:
+                                    value = reader.ReadString();
+                                    break;
+                                case TypeCode.Int32:
+                                    value = reader.ReadInt32();
+                                    break;
+                                case TypeCode.Int64:
+                                    value = reader.ReadInt64();
+                                    break;
+                                case TypeCode.Boolean:
+                                    byte flag = reader.ReadByte();
+                                    if (flag > 1)
+                                    {
+                                        throw new InvalidDataException("Invalid Boolean value.");
+                                    }
+                                    value = flag == 1;
+                                    break;
+                                case TypeCode.Decimal:
+                                    value = reader.ReadDecimal();
+                                    break;
+                                default:
+                                    throw new InvalidDataException("Unknown session value type.");
+                            }
+                            if (string.IsNullOrWhiteSpace(key) || !values.TryAdd(key, value))
+                            {
+                                throw new InvalidDataException("Missing or duplicate session key.");
+                            }
+                        }
                     }
                 }
             }
-
-            return new BlueprintSession(sector, id, fClock, snapshot, false);
-        }
-
-        /// <summary>
-        /// Removes expired sessions from the sectors registered with this manager.
-        /// </summary>
-        /// <param name="cancellationToken">Cancels the current cleanup.</param>
-        /// <returns>The total number of removed records.</returns>
-        /// <exception cref="OperationCanceledException">Cleanup was canceled.</exception>
-        public async Task<long> DeleteExpiredAsync(CancellationToken cancellationToken = default)
-        {
-            DateTime now = fClock.GetUtcNow().UtcDateTime;
-            long total = 0;
-            foreach (BlueprintSessionSector sector in fSectors.Values)
+            catch (Exception exception) when (exception is IOException or FormatException or ArgumentException)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                total += await sector.Store.DeleteExpiredAsync(sector.Name, now, cancellationToken).ConfigureAwait(false);
+                throw new InvalidDataException("Invalid session payload.", exception);
             }
-            return total;
+            return values;
         }
 
         /// <summary>
-        /// Schedules recurring cleanup on the application's own background task manager.
+        /// Fixed thirty-second delay before the first cleanup and between completed passes.
         /// </summary>
-        /// <param name="tasks">The started manager owned by the application.</param>
-        /// <param name="interval">Positive interval between runs.</param>
-        /// <param name="name">Unique task registration name.</param>
-        /// <exception cref="ArgumentException">The manager, name or interval is invalid.</exception>
-        /// <exception cref="InvalidOperationException">Registration failed or the background manager is unavailable.</exception>
-        public void RegisterCleanupTask(BlueprintBackgroundTaskManager tasks, TimeSpan interval, string name = "Blueprint.Sessions.Cleanup")
+        public TimeSpan CleanupInterval
         {
-            ArgumentNullException.ThrowIfNull(tasks);
-            tasks.RegisterTask(new CleanupTask(this, interval, name));
-        }
-
-        /// <summary>
-        /// Looks up a registered sector by its exact name.
-        /// </summary>
-        /// <param name="name">Case-sensitive name.</param>
-        /// <returns>The registered sector instance.</returns>
-        /// <exception cref="ArgumentNullException">The name is null.</exception>
-        /// <exception cref="KeyNotFoundException">The sector is not registered.</exception>
-        public BlueprintSessionSector getSector(string name)
-        {
-            return fSectors[name];
-        }
-
-        /// <summary>
-        /// Adapts the asynchronous cleanup to Blueprint's synchronous task lifecycle.
-        /// </summary>
-        private sealed class CleanupTask : BlueprintBackgroundTask
-        {
-            private readonly BlueprintSessionManager fManager;
-
-            /// <summary>
-            /// Creates an interval task without starting a separate timer.
-            /// </summary>
-            /// <param name="manager">Manager whose sectors are cleaned.</param>
-            /// <param name="interval">Positive cleanup interval.</param>
-            /// <param name="name">Task registration name.</param>
-            /// <exception cref="ArgumentException">The name or interval is invalid.</exception>
-            internal CleanupTask(BlueprintSessionManager manager, TimeSpan interval, string name)
-                : base(name, "Remove expired Blueprint sessions.", new IntervalSchedule(interval))
+            get
             {
-                fManager = manager;
+                return fCleanupInterval;
             }
+        }
 
-            /// <summary>
-            /// Finishes each cleanup before the scheduler can run this task again.
-            /// </summary>
-            /// <exception cref="Exception">A registered store failed to clean up its sessions.</exception>
-            public override void Run()
+        /// <summary>
+        /// Idle lifetime granted on creation, renewal and successful writes.
+        /// </summary>
+        public TimeSpan SessionTimeout
+        {
+            get
             {
-                fManager.DeleteExpiredAsync().GetAwaiter().GetResult();
+                return fSessionTimeout;
+            }
+        }
+
+        /// <summary>
+        /// Minimum time between read renewals. Zero allows renewal on every read.
+        /// </summary>
+        public TimeSpan RefreshInterval
+        {
+            get
+            {
+                return fRefreshInterval;
             }
         }
     }

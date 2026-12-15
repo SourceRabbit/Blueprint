@@ -4,7 +4,9 @@ Blueprint can run named background tasks on interval or daily schedules. `Bluepr
 
 ## Define a task
 
-Create a subclass of `BlueprintBackgroundTask` and implement the synchronous `Run()` method. This example uses the [Product contract](Database/Database-EShopCheckoutTutorial.md#define-a-contract) from the EShop checkout tutorial:
+Derive from `BlueprintBackgroundTask` and override either `void Run()` for synchronous work or `Task RunAsync()` for asynchronous work. The scheduler calls `RunAsync()` and waits for its result. The default implementation invokes `Run()`, so existing synchronous tasks work unchanged. The inherited `Run()` throws `NotSupportedException` when called on an asynchronous-only task.
+
+The following synchronous example uses the [Product contract](Database/Database-EShopCheckoutTutorial.md#define-a-contract) from the EShop checkout tutorial.
 
 ```csharp
 using Blueprint.BackgroundTasks;
@@ -122,9 +124,9 @@ The manager prevents overlapping executions of the same task. Different tasks ca
 
 `TaskFailed` reports execution and scheduling exceptions. Subscribers run outside manager locks, and a failing subscriber does not prevent the other subscribers from being notified. Record errors in your application's logging system. A failed run does not permanently disable the registered task; later scheduled executions can still run.
 
-Keep work inside the synchronous `Run()` call. Do not implement `async void Run()` or start unobserved asynchronous work: the manager cannot wait for work that outlives the method.
+For asynchronous work, return or await every operation in `RunAsync()`. Avoid `async void` and unobserved work. The status stays `Running` until the returned task and any failure notification complete. Exceptions raised after an `await` also reach `TaskFailed`.
 
-`manager.Stop()` or `manager.Dispose()` stops new scheduling and waits for running tasks and callbacks. It does not dispose the database. Stop all managers that use the database before calling `database.Dispose()`. There is no automatic cancellation token for `Run()`, so long-running work delays shutdown. Calling `Stop()`, `Pause()`, `Dispose()`, or synchronously unregistering a task from a task or its callbacks is rejected to prevent self-deadlocks.
+`manager.Stop()` or `manager.Dispose()` stops new scheduling and waits for running tasks and callbacks. It does not dispose the database. Stop all managers that use the database before calling `database.Dispose()`. The scheduler waits for both synchronous and asynchronous tasks to finish. It does not cancel running work. Calling `Stop()`, `Pause()`, `Dispose()`, or synchronously unregistering a task from a task or its callbacks is rejected to prevent self-deadlocks.
 
 ## Related topics
 

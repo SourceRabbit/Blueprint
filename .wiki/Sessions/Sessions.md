@@ -1,14 +1,14 @@
 # Blueprint Sessions
 
-- [BlueprintSessionManager](Sessions-Overview.md) covers the lifecycle of a session in memory or SQL Server.
-  - [First session](Sessions-Overview.md#first-session)
-  - [Configure sectors](Sessions-Overview.md#configure-sectors)
-  - [Create and load](Sessions-Overview.md#create-and-load)
+- [BlueprintSessionManager](Sessions-Overview.md)
+  - [SQL Server](Sessions-Overview.md#sql-server)
+  - [Open a session](Sessions-Overview.md#open-a-session)
+  - [Manager operations](Sessions-Overview.md#manager-operations)
   - [Read and edit values](Sessions-Overview.md#read-and-edit-values)
-  - [Save and delete](Sessions-Overview.md#save-and-delete)
+  - [Commit and dispose](Sessions-Overview.md#commit-and-dispose)
   - [Expiration and cleanup](Sessions-Overview.md#expiration-and-cleanup)
-  - [Storage providers](Sessions-Overview.md#storage-providers)
-  - [Implement a store](Sessions-Overview.md#implement-a-store)
+    - [Automatic cleanup](Sessions-Overview.md#automatic-cleanup)
+  - [Implement a provider](Sessions-Overview.md#implement-a-provider)
   - [Related topics](Sessions-Overview.md#related-topics)
 
 [Wiki home](../README.md)

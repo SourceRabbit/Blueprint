@@ -1,127 +1,135 @@
 # BlueprintSessionManager
 
-Use `Blueprint.Sessions` to keep small sets of named values between calls. Share a manager across callers. Give each caller its own `BlueprintSession`. The host decides when to load a session and how to carry its ID between calls. The library has no HTTP dependency.
+`Blueprint.Sessions.BlueprintSessionManager` is the abstract base for a shared session manager. A call to `SessionStartAsync` returns an independent [BlueprintSession](../../Visual%20Studio%20Project/Blueprint/Sessions/BlueprintSession.cs) working copy. The host carries the session ID between requests. The library has no HTTP dependency.
 
-| Task | API |
-| --- | --- |
-| [Configure sectors](#configure-sectors) | `RegisterSector`, `ContainsSector`, `getSector` |
-| [Create and load](#create-and-load) | `CreateSessionAsync`, `LoadSessionAsync` |
-| [Read and edit values](#read-and-edit-values) | `SetValue`, typed getters, `ContainsKey`, `RemoveValue`, `Clear` |
-| [Save and delete](#save-and-delete) | `SaveAsync`, `DeleteAsync` |
-| [Control expiration](#expiration-and-cleanup) | `DeleteExpiredAsync`, `RegisterCleanupTask` |
-| [Choose a store](#storage-providers) | `MemorySessionStore`, `SqlSessionStore`, `AbstractSessionStore` |
+## SQL Server
 
-## First session
-
-This standalone .NET 10 console example requires a reference to Blueprint. It stores a guest's language and quantity in memory, loads them in a separate copy and deletes the session. It prints `el` and `2` on separate lines.
+Create one [SqlSessionManager](../../Visual%20Studio%20Project/Blueprint/Sessions/Sql/SqlSessionManager.cs) per application instance. Point all instances at the same existing SQL Server database and table. Use matching timeout and refresh settings. SQL Server supplies the shared UTC clock.
 
 ```csharp
-using System;
-using Blueprint.Sessions;
-using Blueprint.Sessions.Stores;
+using Blueprint.Sessions.Sql;
 
-MemorySessionStore store = new MemorySessionStore();
-BlueprintSessionManager manager = new BlueprintSessionManager();
-manager.RegisterSector(new BlueprintSessionSector(
-    "Guest", store, TimeSpan.FromMinutes(25),
-    absoluteLifetime: TimeSpan.FromHours(8),
-    refreshInterval: TimeSpan.FromMinutes(5)));
-
-BlueprintSession guest = await manager.CreateSessionAsync("Guest");
-guest.SetValue("Language", "el");
-guest.SetValue("Quantity", 2);
-await guest.SaveAsync();
-
-BlueprintSession? loaded = await manager.LoadSessionAsync("Guest", guest.ID);
-if (loaded != null)
+using (SqlSessionManager manager = new SqlSessionManager(connectionString, databaseName: "Website"))
 {
-    Console.WriteLine(loaded.GetString("Language"));
-    Console.WriteLine(loaded.GetInt("Quantity"));
-    await loaded.DeleteAsync();
+    await manager.InitializeAsync();
+    // Keep the manager alive for the lifetime of the application.
 }
 ```
 
-## Configure sectors
+The optional `databaseName` overrides the connection string's `Initial Catalog`. The default table is `dbo.BlueprintSessions`. Pass an unqualified `tableName` to isolate another application in the same database. The manager opens pooled connections as needed and keeps session changes independent of ambient transactions.
 
-Create a `BlueprintSessionManager` at startup. Its optional `TimeProvider` defaults to `TimeProvider.System`. You can supply a clock for tests. The manager reads UTC time, so synchronize the clocks on hosts that share a store.
+Initialization creates a missing table and its expiration index. The account needs permission to create a table in `dbo` for this step. With a provisioned table, grant the application SELECT, INSERT, UPDATE and DELETE. Initialization checks the required columns and primary key. It leaves existing tables unchanged.
 
-Call `RegisterSector(BlueprintSessionSector sector)` once per name. A sector groups sessions by name and defines the storage and expiration policy. Two sectors can use the same store and session ID independently. Duplicate registration throws `InvalidOperationException`. Check with `ContainsSector(string name)` or retrieve the configuration with `getSector(string name)`. An unknown sector raises `KeyNotFoundException` on lookup, creation or load.
+For an existing table with fractional timestamps, coordinate the upgrade across all instances. Drop the expiration index, alter both time columns to `datetime2(0) NOT NULL`, then recreate the index on `ExpiresAtUTC`. The conversion loses fractional seconds.
 
-| Constructor argument | Read-only property | Rule |
+| Column | SQL Server type | Purpose |
 | --- | --- | --- |
-| `string name` | `Name` | Case-sensitive name up to 128 UTF-16 code units. |
-| `AbstractSessionStore store` | `Store` | Provider instance for this sector. |
-| `TimeSpan idleTimeout` | `IdleTimeout` | Positive duration since the last recorded activity. |
-| `TimeSpan? absoluteLifetime` | `AbsoluteLifetime` | Positive maximum age from creation. The default `null` leaves the age uncapped. |
-| `TimeSpan refreshInterval` | `RefreshInterval` | Minimum time between read renewals. Defaults to zero and must be shorter than the idle timeout. |
+| SessionID | uniqueidentifier | Primary key |
+| Data | varbinary(max) | Serialized values |
+| DataVersion | bigint | Starts at zero and increases on each committed change |
+| CreatedAtUTC | datetime2(0) | Creation time |
+| ExpiresAtUTC | datetime2(0) | Idle deadline, indexed for cleanup |
 
-Names and IDs must be nonblank and free of control characters and surrounding whitespace. Invalid names and IDs raise `ArgumentException`. Invalid durations, including a negative refresh interval, raise `ArgumentOutOfRangeException`.
+Each create, load, commit or cleanup batch reads `SYSUTCDATETIME()` once. Creation and commit return the stored timestamps through `OUTPUT INSERTED` in the same round trip. SQL timestamps use whole UTC seconds. For SQL calculations, fractional timeouts and refresh intervals round up to the next whole second. A zero refresh interval stays zero.
 
-## Create and load
+After initialization, opening a live session takes one database round trip, including a renewal when due. A new session takes one insert. A well-formed ID that no longer exists or has expired requires a lookup followed by a new insert. A changed session takes one conditional update. Cleanup deletes expired rows in batches of up to 1,000.
 
-- `CreateSessionAsync(string sectorName, string? id = null)` reserves an empty session in the store immediately. By default the manager generates a random 36-character ID and retries a collision up to twice. Supply an explicit ID only when your application controls its assignment. IDs are case-sensitive and limited to 256 UTF-16 code units. A duplicate active ID in the same sector raises `InvalidOperationException`.
-- `LoadSessionAsync(string sectorName, string id)` returns a new working copy or `null` if the session is missing or expired. A lookup never creates a session. For an unknown client ID, let the manager generate a fresh ID if a new session is needed.
+## Open a session
 
-Both operations return a task. Asynchronous operations accept an optional trailing `CancellationToken`. Pass it by name when omitting the ID on creation.
+Supply a concrete manager to the following method. It resumes the previous session when possible, increments a visit counter and returns the ID to keep for the next request.
 
-The session exposes its `ID`, `Sector`, `CreatedAtUTC`, `LastModifiedUTC` and `ExpiresAtUTC`. These timestamps describe the stored state observed by this copy. `IsNew` is true on the original copy until its first successful data write. `IsModified` indicates pending changes. `Count` reports the number of local values.
+```csharp
+using Blueprint.Sessions;
+using System.Threading;
+using System.Threading.Tasks;
+
+public static class VisitCounter
+{
+    /// <summary>
+    /// Records a visit in the current session.
+    /// </summary>
+    /// <param name="manager">Shared session manager.</param>
+    /// <param name="previousID">Previously issued ID, or null on the first visit.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    /// <returns>The session ID to retain.</returns>
+    /// <exception cref="System.Data.DBConcurrencyException">Another request changed or destroyed the session.</exception>
+    public static async Task<string> RecordVisitAsync(BlueprintSessionManager manager, string? previousID, CancellationToken cancellationToken)
+    {
+        using (BlueprintSession session = await manager.SessionStartAsync(previousID, cancellationToken))
+        {
+            int visits = session.getInt("Visits");
+            session.setValue("Visits", visits + 1);
+            await session.CommitAsync(cancellationToken);
+            return session.SessionID;
+        }
+    }
+}
+```
+
+On the first visit, the counter is 1. Calling the method again with the returned ID reads the committed value and stores 2. A missing, malformed, unknown or expired ID produces a new empty session with a fresh ID. Always use the returned `SessionID`.
+
+## Manager operations
+
+| Asynchronous call | Effect |
+| --- | --- |
+| `InitializeAsync()` | Prepare the store and start one cleanup thread. The first session operation also initializes the manager on demand. |
+| `SessionStartAsync()` | Reserve a new, empty session immediately. |
+| `SessionStartAsync(sessionID)` | Resume a valid session or reserve a new one. |
+| `SessionDestroyAsync(sessionID)` | Delete the stored session. Return false for a missing or malformed ID. |
+
+Asynchronous operations accept an optional final `CancellationToken`. Canceling one caller's initialization wait leaves the shared initialization running. After a failed initialization, the next call can try again.
 
 ## Read and edit values
 
-Call `SetValue(string key, T value)` using one of the overloads below. Keys are nonempty and case-sensitive. A new value can replace the existing type. Null values are rejected. Getters return `null` for a missing key and throw `InvalidCastException` for a different stored type.
+Keys are case-sensitive and cannot be empty or whitespace. Use `setValue(key, value)` to stage a non-null value of a supported type. The getters accept an optional default for missing keys. Reading an existing key with the wrong type throws `InvalidCastException`.
 
-| Value type | Getter | Return type |
+| Type | Getter | Default |
 | --- | --- | --- |
-| `string` | `GetString(key)` | `string?` |
-| `int` | `GetInt(key)` | `int?` |
-| `long` | `GetLong(key)` | `long?` |
-| `double` | `GetDouble(key)` | `double?` |
-| `decimal` | `GetDecimal(key)` | `decimal?` |
-| `bool` | `GetBool(key)` | `bool?` |
-| `byte` | `GetByte(key)` | `byte?` |
-| `byte[]` | `GetByteArray(key)` | `byte[]?` |
+| `string` | `getString` | Empty string |
+| `int` | `getInt` | 0 |
+| `long` | `getLong` | 0 |
+| `bool` | `getBool` | false |
+| `decimal` | `getDecimal` | 0 |
 
-Arrays are copied on input and output. Pass an edited array back to `SetValue` to record the change. `ContainsKey(key)` checks for a key. `RemoveValue(key)` returns true if it removed an entry. `Clear()` removes all local values and preserves the session ID. These operations work on the local copy.
+`ContainsKey` checks for a key. `Remove` returns true if it removed one. `Clear` removes all local values and preserves the ID. `Count` reports the number of local values.
 
-## Save and delete
+## Commit and dispose
 
-**Call `await session.SaveAsync()` to persist edits.** A clean copy skips the store. A modified copy writes all values together and renews its idle deadline. `await session.DeleteAsync()` removes the stored version immediately and prevents further writes through that copy.
+`CommitAsync()` publishes all pending edits in one conditional write. A clean copy skips storage. After a successful write, `IsModified` and `IsNew` are false and `ExpiresAtUTC` reflects the new deadline.
 
-If two callers edit the same version, only the first successful save wins. A stale save or delete throws `System.Data.DBConcurrencyException`. Saving an expired session also fails. To handle a conflict, load the session again, check whether it still exists and reapply only changes that still make sense. The failed save leaves local changes available for review.
+If the stored version changed, expired or was deleted, the commit throws `DBConcurrencyException`. A failed commit leaves local edits available for inspection. Reopen the session and check its ID before deciding whether to reapply any changes. Never copy a previous identity into a replacement session.
 
-Await each save or deletion before further edits to that copy. Editing during a write or after deletion raises `InvalidOperationException`.
+Finish each commit before editing again. Leaving the `using` block discards uncommitted changes. To end a session, await `SessionDestroyAsync(sessionID)` and discard the client identifier.
 
 ## Expiration and cleanup
 
-The earlier of the idle deadline and the absolute deadline determines expiration. A load can extend the idle deadline without changing the data version or `LastModifiedUTC`. A zero refresh interval allows renewal on each later load. A positive interval reduces writes on frequently read sessions.
+The protected constructor accepts `sessionTimeout` and `refreshInterval`. The default idle timeout is 30 minutes. The default refresh interval is five minutes, or zero when the timeout is five minutes or shorter. A specified interval must be nonnegative and shorter than the timeout.
 
-In the example, a session created at 10:00 expires at 10:25. A load at 10:02 leaves the deadline unchanged. A load at 10:05 moves it to 10:30. When refreshes are throttled, the idle timeout counts from the last recorded activity, so a session can expire sooner than a full idle timeout after the last read.
+With the defaults, a session created at 10:00 expires at 10:30. Reading it at 10:04 leaves the deadline unchanged. A read at 10:05 extends it to 10:35. The timeout counts from the last recorded activity. Expired sessions are already unavailable before cleanup runs.
 
-Expired sessions disappear from lookups immediately. Call `await manager.DeleteExpiredAsync()` to remove expired records from registered sectors and get the total as a `long`. For scheduled cleanup call `manager.RegisterCleanupTask(tasks, TimeSpan.FromHours(1))` on a running [BlueprintBackgroundTaskManager](../BackgroundTasks.md). The optional name defaults to `Blueprint.Sessions.Cleanup`. The host owns the scheduler and can run cleanup on one host for a shared database.
+### Automatic cleanup
 
-## Storage providers
+Each manager starts one background thread after storage initialization succeeds. Calling `InitializeAsync()` more than once shares the same initialization and thread. The first session operation can trigger initialization automatically. No task registration is required.
 
-Use the `Blueprint.Sessions.Stores` namespace.
+The thread waits 30 seconds before its first cleanup and after each completed pass. The read-only `CleanupInterval` property reports this fixed delay. A failed cleanup is reported through `System.Diagnostics.Trace` and retried after the next delay.
 
-- `new MemorySessionStore()` keeps data for the lifetime of the instance. Managers in one process can share the same instance. Restarting the process loses the data.
-- `new SqlSessionStore(sqlConnectionString, databaseName, tableName)` shares sessions across hosts. Use the same SQL Server database, table, sector name and timeout settings on each host. The optional `databaseName` overrides the connection's catalog. Select an existing user database. System databases and `AttachDBFilename` are rejected. The unqualified table name defaults to `BlueprintSessions` in `dbo`.
+Each application instance runs its own cleanup. Multiple instances sharing a SQL table can delete expired rows in parallel. Every SQL pass uses the database clock and checks the expiration deadline when deleting. Cleanup adds no queries to a session request.
 
-The SQL provider prepares the table and expiration index on first use. Call `await store.InitializeAsync()` at startup to check access earlier. The account needs permission to create missing objects and to read, insert, update and delete session rows. Initialization and access errors propagate as `SqlException`. The provider manages its own connections and opts out of ambient transactions.
+Keep one manager per shared store in each application. Dispose the manager at shutdown after requests have finished. `Dispose()` wakes the thread, requests cancellation of any active cleanup and waits for the thread to exit. A disposed manager cannot restart.
 
-The SQL primary key is the pair `Sector` and `ID`. Rows contain a binary payload, a version token and three UTC timestamps. Cleanup deletes expired rows in batches of 1,000.
+## Implement a provider
 
-## Implement a store
+Derive from [BlueprintSessionManager](../../Visual%20Studio%20Project/Blueprint/Sessions/BlueprintSessionManager.cs). Each provider owns its clock and computes deadlines using `SessionTimeout` and `RefreshInterval`. Use the same time source for all operations on the shared store. Keep the payload opaque. The manager serializes the values and handles version conflicts.
 
-Derive from [AbstractSessionStore](../../Visual%20Studio%20Project/Blueprint/Sessions/Stores/AbstractSessionStore.cs). In another assembly use `protected override` for each operation. Keep the payload in `Snapshot.Data` opaque and treat it as read-only. Compare and update a record atomically across callers.
-
-| Operation | Required behavior |
+| Protected operation | Provider responsibility |
 | --- | --- |
-| `ReadAsync` | Return the active snapshot or `null` at the supplied UTC time. |
-| `TrySaveAsync` | A null expected version reserves an absent or expired ID. Otherwise require an active matching version. |
-| `TryRefreshAsync` | Match the original version and expiry. Extend only the deadline. |
-| `TryDeleteAsync` | Remove only the specified version. |
-| `DeleteExpiredAsync` | Remove expired records for the supplied sector and return the count. |
+| `InitializeStorageAsync` | Prepare shared storage safely when multiple hosts start. |
+| `CreateSessionAsync` | Atomically reserve a GUID with empty data and version zero. Return the stored creation time and deadline in UTC, or null on collision. |
+| `LoadSessionAsync` | Read a live row and renew only when due. Preserve the version and return the effective deadline. |
+| `CommitSessionAsync` | Update a live row only if its version matches. Return the new version and stored UTC deadline, or null on conflict. Never recreate a missing row. |
+| `DeleteSessionAsync` | Remove the ID regardless of version and report whether it existed. |
+| `DeleteExpiredSessionsCoreAsync` | Remove records with deadlines at or before the provider's current UTC time. Honor cancellation on shutdown. |
 
 ## Related topics
 
-[Sessions index](Sessions.md) · [Session Test](../Tests/Tests.md#session-test) · [Background tasks](../BackgroundTasks.md)
+[Sessions index](Sessions.md) · [Session Test](../Tests/Tests.md#session-test) · [Wiki home](../README.md)
