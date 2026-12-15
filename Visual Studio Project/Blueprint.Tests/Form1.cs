@@ -1,6 +1,7 @@
 using Blueprint.Tests.DefaultForeignKey;
 using Blueprint.Tests.DeleteEntitiesPerformance;
 using Blueprint.Tests.InsertEntitiesPerformance;
+using Blueprint.Tests.Sessions;
 using Blueprint.Tests.UpdateEntitiesPerformance;
 
 namespace Blueprint.Tests
@@ -28,6 +29,11 @@ namespace Blueprint.Tests
                 delegate(string connectionString)
                 {
                     return new BlueprintTest_DefaultForeignKey(connectionString);
+                }),
+            ("Session Test", "Checks typed values, expiration, concurrent writes and cleanup in memory and SQL Server.",
+                delegate(string connectionString)
+                {
+                    return new BlueprintTest_Sessions(connectionString);
                 })
         ];
         private bool fTestsRunning;

@@ -59,6 +59,13 @@ This manual describes the consumer API available in this repository. Examples ta
 
 <sub>[Full index](Storage/Storage.md)</sub>
 
+## Blueprint Sessions
+
+- [BlueprintSessionManager](Sessions/Sessions-Overview.md) explains how to create, load, edit and expire sessions.
+  - [Storage providers](Sessions/Sessions-Overview.md#storage-providers) describes in-memory sessions and shared sessions on SQL Server.
+
+<sub>[Full index](Sessions/Sessions.md)</sub>
+
 ## Blueprint Background Tasks
 
 - [Background Tasks](BackgroundTasks.md): register work, use interval or daily schedules, and control execution.

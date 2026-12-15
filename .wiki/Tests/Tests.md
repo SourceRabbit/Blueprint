@@ -41,6 +41,12 @@ The reported time covers product preparation and insertion. The runner reserves 
 
 `BlueprintTest_DefaultForeignKey` uses the dedicated `BlueprintDefaultForeignKeyTest` database. It installs the [default foreign key trigger](../Entities/EntityTriggers/PreparedTriggers/PreparedTrigger_MaintainDefaultForeignKey.md) on existing assignments, selects a different category manually and verifies how inserts, updates and deletions affect the selection and change flag. The runner drops the test database before and after the test. [Test source](../../Visual%20Studio%20Project/Blueprint.Tests/DefaultForeignKey/BlueprintTest_DefaultForeignKey.cs)
 
+## Session Test
+
+`BlueprintTest_Sessions` runs the same checks against a shared `MemorySessionStore` and two independent `SqlSessionStore` instances. The runner drops and recreates the dedicated `BlueprintSessionsTest` database before the checks and drops it again afterward. The test uses a controlled clock for idle expiration, refresh intervals and absolute lifetime.
+
+The checks cover the eight supported value types, sector isolation, explicit saves, deletion and cleanup. Eight callers compete for a single ID and then for a single version. Each operation must succeed exactly once. [Session guide](../Sessions/Sessions-Overview.md) · [Test source](../../Visual%20Studio%20Project/Blueprint.Tests/Sessions/BlueprintTest_Sessions.cs)
+
 ## Add a test
 
 1. Put each test in its own directory. Keep it independent and define the entity contracts and helpers it needs in that directory. Do not use classes from other tests.
