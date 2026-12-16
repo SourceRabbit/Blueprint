@@ -136,4 +136,4 @@ The base class coordinates initialization and cleanup. Implement the protected `
 
 ## Related topics
 
-[Sessions index](Sessions.md) · [Session Manager Test](../Tests/Tests.md#session-manager-test) · [Wiki home](../README.md)
+[Sessions index](Sessions.md) · [Session Manager Test](../Tests/Tests.md#session-manager-test) · [Sessions Performance Test](../Tests/Tests.md#sessions-performance-test) · [Wiki home](../README.md)

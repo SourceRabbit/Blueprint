@@ -8,6 +8,7 @@
   - [Product Delete Test](Tests.md#product-delete-test)
   - [Default Foreign Key Test](Tests.md#default-foreign-key-test)
   - [Session Manager Test](Tests.md#session-manager-test)
+  - [Sessions Performance Test](Tests.md#sessions-performance-test)
   - [Add a test](Tests.md#add-a-test)
 
 [Wiki home](../README.md)

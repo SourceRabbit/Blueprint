@@ -31,6 +31,8 @@
 
   <ItemGroup>
     <Folder Include="Entities\Triggers\PreparedTriggers\" />
+    <Folder Include="Sessions\Sql\" />
+    <Folder Include="Sessions\Sql\Queries\" />
     <Folder Include="SystemMetricsReporter\Sql\" />
   </ItemGroup>
 

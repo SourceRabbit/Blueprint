@@ -2,6 +2,7 @@ using Blueprint.Tests.DefaultForeignKey;
 using Blueprint.Tests.DeleteEntitiesPerformance;
 using Blueprint.Tests.InsertEntitiesPerformance;
 using Blueprint.Tests.Sessions;
+using Blueprint.Tests.SessionsPerformance;
 using Blueprint.Tests.UpdateEntitiesPerformance;
 
 namespace Blueprint.Tests
@@ -34,6 +35,11 @@ namespace Blueprint.Tests
                 delegate(string connectionString)
                 {
                     return new BlueprintTest_SessionManager(connectionString);
+                }),
+            ("Sessions Performance Test", "1,000,000 active sessions, 10,000 new users, 20 pages each, 4 round-robin front ends.",
+                delegate(string connectionString)
+                {
+                    return new BlueprintTest_SessionsPerformance(connectionString);
                 })
         ];
         private bool fTestsRunning;

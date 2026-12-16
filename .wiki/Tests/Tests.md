@@ -49,6 +49,16 @@ Each user opens a new session on the first page, then passes its `Guid` to `Star
 
 **Results** shows the total elapsed milliseconds from releasing all users until the last page completes. The 20,000 requests cover 1,000 session creations and 19,000 reads. The test calls the session API directly and excludes HTTP, page rendering, database setup, manager initialization and teardown.
 
+## Sessions Performance Test
+
+[BlueprintTest_SessionsPerformance](../../Visual%20Studio%20Project/Blueprint.Tests/SessionsPerformance/BlueprintTest_SessionsPerformance.cs) runs the [Session Manager Test scenario](#session-manager-test) with **1,000,000 active sessions already in SQL Server**. The runner drops the dedicated `BlueprintSessionsPerformanceTest` database before and after each run.
+
+Four managers create the initial sessions through `StartSessionAsync()` with up to 32 simultaneous requests. Each session starts with an empty payload and the default 30-minute idle timeout. SQL Server verifies that all 1,000,000 sessions are still active before timing starts.
+
+The timer starts when the test releases 10,000 new users together. Each user opens 20 pages in sequence, creating a new session on the first page and resuming its GUID on the next 19. One global round-robin counter distributes the 200,000 requests evenly across the four front ends.
+
+**Results** shows the elapsed milliseconds until the last page finishes. The test verifies 10,000 distinct new IDs, 50,000 requests per front end and 1,010,000 active sessions at the end. Initial population, SQL count checks and teardown are outside the timed interval.
+
 ## Add a test
 
 1. Put each test in its own directory. Keep it independent and define the entity contracts and helpers it needs in that directory. Do not use classes from other tests.
