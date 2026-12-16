@@ -62,7 +62,7 @@ This manual describes the consumer API available in this repository. Examples ta
 ## Blueprint Sessions
 
 - [BlueprintSessionManager](Sessions/Sessions-Overview.md) explains how to open, edit, commit and destroy sessions.
-  - [SqlSessionManager](Sessions/Sessions-Overview.md#sql-server) shares sessions across application instances using SQL Server.
+  - [SqlSessionManager](Sessions/Sessions-Overview.md#sql-server) shares sessions across application instances using SQL Server. Configure [connection pooling](Sessions/Sessions-Overview.md#connection-pooling) in the connection string.
   - [Implement a provider](Sessions/Sessions-Overview.md#implement-a-provider) covers the storage operations and version checks.
 
 <sub>[Full index](Sessions/Sessions.md)</sub>

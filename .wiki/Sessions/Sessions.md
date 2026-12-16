@@ -2,6 +2,7 @@
 
 - [BlueprintSessionManager](Sessions-Overview.md)
   - [SQL Server](Sessions-Overview.md#sql-server)
+    - [Connection pooling](Sessions-Overview.md#connection-pooling)
   - [Open a session](Sessions-Overview.md#open-a-session)
   - [Manager operations](Sessions-Overview.md#manager-operations)
   - [Read and edit values](Sessions-Overview.md#read-and-edit-values)

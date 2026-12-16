@@ -16,7 +16,7 @@ using (SqlSessionManager manager = new SqlSessionManager(connectionString, datab
 }
 ```
 
-The optional `databaseName` overrides the connection string's `Initial Catalog`. The default table is `dbo.BlueprintSessions`. Pass an unqualified `tableName` to isolate another application in the same database. The manager opens pooled connections as needed and keeps session changes independent of ambient transactions.
+The optional `databaseName` overrides the connection string's `Initial Catalog`. The default table is `dbo.BlueprintSessions`. Pass an unqualified `tableName` to isolate another application in the same database. The manager opens connections as needed and keeps session changes independent of ambient transactions.
 
 Initialization creates a missing table and its expiration index. The account needs permission to create a table in `dbo` for this step. With a provisioned table, grant the application SELECT, INSERT, UPDATE and DELETE. Initialization checks the required columns and primary key. It leaves existing tables unchanged.
 
@@ -33,6 +33,24 @@ For an existing table with fractional timestamps, coordinate the upgrade across 
 Each create, load, commit or cleanup batch reads `SYSUTCDATETIME()` once. Creation and commit return the stored timestamps through `OUTPUT INSERTED` in the same round trip. SQL timestamps use whole UTC seconds. For SQL calculations, fractional timeouts and refresh intervals round up to the next whole second. A zero refresh interval stays zero.
 
 After initialization, opening a live session takes one database round trip, including a renewal when due. A new session takes one insert. A well-formed ID that no longer exists or has expired requires a lookup followed by a new insert. A changed session takes one conditional update. Cleanup deletes expired rows in batches of up to 1,000.
+
+### Connection pooling
+
+**Configure connection pooling in the SQL Server connection string** passed as the `sqlConnectionString` argument to `SqlSessionManager`. The constructor has no separate pool settings. If you omit these options, [Microsoft.Data.SqlClient uses its defaults](https://learn.microsoft.com/en-us/sql/connect/ado-net/sql-server-connection-pooling?view=sql-server-ver17#size-each-pool).
+
+| Connection string option | Default | Effect |
+| --- | --- | --- |
+| `Pooling` | `True` | Reuses physical connections across session operations. |
+| `Min Pool Size` | `0` | Sets how many connections the pool keeps open when idle. |
+| `Max Pool Size` | `100` | Limits the number of physical connections in each pool. |
+
+For example, to cap the pool at 50 connections, use the following value for `connectionString` in the SQL Server example above. Replace `sql01` with your server name. This example uses Windows authentication.
+
+```text
+Server=sql01;Database=Website;Integrated Security=True;Pooling=True;Min Pool Size=0;Max Pool Size=50;
+```
+
+With pooling enabled, each operation returns its connection to the pool when it finishes. Managers in the same process can share a pool when their effective connection strings and authentication settings match. Different `Application Name` values create separate pools.
 
 ## Open a session
 
