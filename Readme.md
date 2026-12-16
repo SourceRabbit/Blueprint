@@ -33,7 +33,7 @@ In Visual Studio, right-click your project, select **Manage NuGet Packages**, th
 ### Download from GitHub Releases
 
 1. Open the [latest Blueprint release](https://github.com/SourceRabbit/Blueprint/releases/latest). Under **Assets**, download `Blueprint.dll` and `Blueprint.pdb`.
-2. Place both files in the same folder, for example `Libraries/Blueprint/`. The PDB contains the debugging symbols for the matching DLL.
+2. Place both files in the same folder, for example `Libraries/Blueprint/`. The PDB contains the debugging symbols for the matching DLL. If the release includes `Blueprint.xml`, place it next to `Blueprint.dll` for IntelliSense. Local Debug and Release builds generate this file automatically.
 3. In Visual Studio, right-click your project's **Dependencies**, select **Add Project Reference**, then **Browse**, and select `Blueprint.dll`.
 4. Install the NuGet dependencies listed for the same Blueprint version under **Dependencies** on the [package page](https://www.nuget.org/packages/SourceRabbit.Blueprint#dependencies-body-tab), then build your project.
 
