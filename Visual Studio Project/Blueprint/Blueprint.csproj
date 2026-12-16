@@ -15,6 +15,7 @@
     <Nullable>enable</Nullable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <StoreEngineLibrariesDir Condition="'$(StoreEngineLibrariesDir)' == ''">$(MSBuildProjectDirectory)/../../../../StoreEngine/StoreEngine/Libraries</StoreEngineLibrariesDir>
   </PropertyGroup>
 
   <ItemGroup>
@@ -38,4 +39,10 @@
     <Folder Include="SystemMetricsReporter\Sql\" />
   </ItemGroup>
 
+  <!-- Update the local StoreEngine checkout only when its Libraries folder exists. -->
+  <Target Name="CopyReleaseToStoreEngine" AfterTargets="Build"
+          Condition="'$(Configuration)' == 'Release' and '$(DesignTimeBuild)' != 'true' and Exists('$(StoreEngineLibrariesDir)')">
+    <Copy SourceFiles="$(TargetPath);$(TargetDir)$(TargetName).xml"
+          DestinationFolder="$(StoreEngineLibrariesDir)" SkipUnchangedFiles="true" />
+  </Target>
 </Project>
