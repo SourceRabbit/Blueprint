@@ -128,9 +128,7 @@ namespace Blueprint.Entities.Triggers.PreparedTriggers
                 ],
                 dates + "\n" + BuildUpdate(string.Empty));
 
-            /// <summary>Builds the minimum update for all parents or just the affected parents of an event.</summary>
-            /// <param name="scope">The optional join that selects the affected parent rows.</param>
-            /// <returns>The update statement that shares the UTC date declarations.</returns>
+            // An empty scope updates all parents. A join limits the update to parents affected by the event.
             string BuildUpdate(string scope)
             {
                 return $"""
@@ -147,10 +145,7 @@ namespace Blueprint.Entities.Triggers.PreparedTriggers
                     """;
             }
 
-            /// <summary>Builds a named trigger for a single source event.</summary>
-            /// <param name="eventName">The event used in the SQL statement and trigger name.</param>
-            /// <param name="parents">The query selecting the affected parent IDs.</param>
-            /// <returns>The generated trigger definition.</returns>
+            // Each event has its own trigger and query for the affected parent IDs.
             SqlPreparedTriggers.Definition BuildTrigger(string eventName, string parents)
             {
                 string triggerName = sql.DelimitIdentifier(Name + "_" + eventName, sourceTable.Schema);
