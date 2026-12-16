@@ -30,10 +30,10 @@ namespace Blueprint.Tests
                 {
                     return new BlueprintTest_DefaultForeignKey(connectionString);
                 }),
-            ("Session Test", "Checks session values, expiration, concurrent commits and cleanup in memory and on SQL Server.",
+            ("Session Manager Test", "1,000 users, 20 pages each, 4 round-robin front ends.",
                 delegate(string connectionString)
                 {
-                    return new BlueprintTest_Sessions(connectionString);
+                    return new BlueprintTest_SessionManager(connectionString);
                 })
         ];
         private bool fTestsRunning;

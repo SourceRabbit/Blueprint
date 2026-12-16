@@ -41,11 +41,13 @@ The reported time covers product preparation and insertion. The runner reserves 
 
 `BlueprintTest_DefaultForeignKey` uses the dedicated `BlueprintDefaultForeignKeyTest` database. It installs the [default foreign key trigger](../Entities/EntityTriggers/PreparedTriggers/PreparedTrigger_MaintainDefaultForeignKey.md) on existing assignments, selects a different category manually and verifies how inserts, updates and deletions affect the selection and change flag. The runner drops the test database before and after the test. [Test source](../../Visual%20Studio%20Project/Blueprint.Tests/DefaultForeignKey/BlueprintTest_DefaultForeignKey.cs)
 
-## Session Test
+## Session Manager Test
 
-`BlueprintTest_Sessions` runs the same contract against two managers sharing an in-memory store and two `SqlSessionManager` instances sharing a SQL Server table. The runner creates and drops its dedicated `BlueprintSessionsTest` database. SQL checks include concurrent initialization, large Unicode values, `datetime2(0)` columns, whole-second UTC timestamps, fractional timeout rounding and isolation between tables.
+[BlueprintTest_SessionManager](../../Visual%20Studio%20Project/Blueprint.Tests/Sessions/BlueprintTest_SessionManager.cs) simulates 1,000 concurrent users visiting 20 pages each. Four [SqlSessionManager](../Sessions/Sessions-Overview.md#sql-server) instances run in the test process and share one session table. Each front end uses a distinct SQL connection pool when pooling is enabled. The runner drops the dedicated `BlueprintSessionManagerTest` database before and after the test.
 
-The checks cover the five supported value types, explicit commits, disposal, cancellation, stale writes, deletion and cleanup. An in-memory test clock verifies exact renewal and expiration boundaries. The SQL test moves the deadline of a dedicated test row relative to `SYSUTCDATETIME()` to check renewal, commit metadata and expiration. Both providers start cleanup automatically on initialization. The in-memory and SQL checks run in parallel over a real 30-second cleanup interval. They verify removal of expired rows and preservation of active rows, including two SQL managers sharing a table. The test disposes each manager before the runner drops its database. Eight writers load the same version and exactly one commit must succeed. [Session guide](../Sessions/Sessions-Overview.md) · [Test source](../../Visual%20Studio%20Project/Blueprint.Tests/Sessions/BlueprintTest_Sessions.cs)
+Each user opens a new session on the first page, then passes its `Guid` to `StartSessionAsync` for the next 19 pages in sequence. One round-robin counter routes every request across front ends 1, 2, 3 and 4 in order. The test checks that all 1,000 users have distinct session IDs, that each user keeps the same ID and that each front end serves 5,000 requests.
+
+**Results** shows the total elapsed milliseconds from releasing all users until the last page completes. The 20,000 requests cover 1,000 session creations and 19,000 reads. The test calls the session API directly and excludes HTTP, page rendering, database setup, manager initialization and teardown.
 
 ## Add a test
 

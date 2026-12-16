@@ -9,9 +9,9 @@
     /// </remarks>
     public sealed class BlueprintSession : IDisposable
     {
-        private readonly string fSessionID;
+        private readonly BlueprintSessionManager fManager;
+        private readonly Guid fSessionID;
         private readonly DateTime fCreatedAtUTC;
-        private readonly CommitHandler fCommit;
         private readonly Dictionary<string, object> fValues;
         private DateTime fExpiresAtUTC;
         private long fDataVersion;
@@ -21,42 +21,32 @@
         private bool fDisposed;
 
         /// <summary>
-        /// Saves a complete snapshot only if the stored version still matches.
-        /// </summary>
-        /// <param name="sessionID">Identifier of the session to update.</param>
-        /// <param name="expectedVersion">Version read from storage.</param>
-        /// <param name="values">Values to publish together.</param>
-        /// <param name="cancellationToken">Cancellation of the write.</param>
-        /// <returns>The version and UTC expiration confirmed by storage.</returns>
-        /// <exception cref="System.Data.DBConcurrencyException">The session changed, expired or was deleted.</exception>
-        internal delegate Task<(long DataVersion, DateTime ExpiresAtUTC)> CommitHandler(
-            string sessionID, long expectedVersion, IReadOnlyDictionary<string, object> values, CancellationToken cancellationToken);
-
-        /// <summary>
         /// Opens a working copy of a session created or loaded by the manager.
         /// </summary>
-        /// <param name="sessionID">Stable session identifier.</param>
+        /// <param name="manager">The manager responsible for saving this working copy.</param>
+        /// <param name="sessionID">Stable, non-empty session identifier.</param>
         /// <param name="createdAtUTC">Creation time in UTC.</param>
         /// <param name="expiresAtUTC">Current expiration time in UTC.</param>
         /// <param name="isNew">Whether the manager created this session.</param>
         /// <param name="dataVersion">Version used to detect conflicting updates.</param>
         /// <param name="values">Initial values, keyed by case-sensitive names.</param>
-        /// <param name="commit">Manager operation that persists a versioned snapshot.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        /// <exception cref="ArgumentException">The identifier or a value key is blank, or a value has an unsupported type.</exception>
-        internal BlueprintSession(string sessionID, DateTime createdAtUTC, DateTime expiresAtUTC, bool isNew,
-            long dataVersion, IReadOnlyDictionary<string, object> values, CommitHandler commit)
+        /// <exception cref="ArgumentException">The identifier is empty, a key is blank or a value has an unsupported type.</exception>
+        internal BlueprintSession(BlueprintSessionManager manager, Guid sessionID, DateTime createdAtUTC, DateTime expiresAtUTC, bool isNew, long dataVersion, IReadOnlyDictionary<string, object> values)
         {
-            ArgumentException.ThrowIfNullOrWhiteSpace(sessionID);
+            ArgumentNullException.ThrowIfNull(manager);
             ArgumentNullException.ThrowIfNull(values);
-            ArgumentNullException.ThrowIfNull(commit);
+            if (sessionID == Guid.Empty)
+            {
+                throw new ArgumentException("A session requires a non-empty identifier.", nameof(sessionID));
+            }
 
+            fManager = manager;
             fSessionID = sessionID;
             fCreatedAtUTC = createdAtUTC;
             fExpiresAtUTC = expiresAtUTC;
             fIsNew = isNew;
             fDataVersion = dataVersion;
-            fCommit = commit;
             fValues = new Dictionary<string, object>(values.Count, StringComparer.Ordinal);
             foreach (KeyValuePair<string, object> pair in values)
             {
@@ -125,12 +115,28 @@
         /// </summary>
         /// <param name="cancellationToken">Cancellation of the write.</param>
         /// <returns>A task that completes when the manager confirms the new version.</returns>
+        /// <exception cref="ObjectDisposedException">The manager or session has been disposed.</exception>
+        /// <exception cref="InvalidOperationException">A commit is in progress.</exception>
+        /// <exception cref="OperationCanceledException">The write was canceled.</exception>
+        /// <exception cref="System.Data.DBConcurrencyException">The stored session changed, expired or was deleted.</exception>
+        /// <exception cref="System.Data.Common.DbException">The provider could not save the session.</exception>
+        public Task CommitAsync(CancellationToken cancellationToken = default)
+        {
+            return fManager.CommitSessionAsync(this, cancellationToken);
+        }
+
+        /// <summary>
+        /// Publishes a snapshot and keeps pending edits available if the provider rejects the write.
+        /// </summary>
+        /// <param name="commit">The provider's conditional write.</param>
+        /// <param name="cancellationToken">Cancels the write.</param>
+        /// <returns>A task that completes when the working copy reflects the confirmed version.</returns>
         /// <exception cref="ObjectDisposedException">The scope has ended.</exception>
         /// <exception cref="InvalidOperationException">A commit is in progress.</exception>
         /// <exception cref="OperationCanceledException">The write was canceled.</exception>
         /// <exception cref="System.Data.DBConcurrencyException">The stored session changed, expired or was deleted.</exception>
         /// <exception cref="System.Data.Common.DbException">The provider could not save the session.</exception>
-        public async Task CommitAsync(CancellationToken cancellationToken = default)
+        internal async Task CommitChangesAsync(BlueprintSessionManager.CommitHandler commit, CancellationToken cancellationToken)
         {
             Dictionary<string, object> snapshot;
             lock (fValues)
@@ -148,8 +154,7 @@
 
             try
             {
-                (long DataVersion, DateTime ExpiresAtUTC) result =
-                    await fCommit(fSessionID, fDataVersion, snapshot, cancellationToken).ConfigureAwait(false);
+                (long DataVersion, DateTime ExpiresAtUTC) result = await commit(fSessionID, fDataVersion, snapshot, cancellationToken).ConfigureAwait(false);
                 lock (fValues)
                 {
                     fDataVersion = result.DataVersion;
@@ -328,9 +333,20 @@
         }
 
         /// <summary>
+        /// Manager that opened this working copy.
+        /// </summary>
+        internal BlueprintSessionManager Manager
+        {
+            get
+            {
+                return fManager;
+            }
+        }
+
+        /// <summary>
         /// Stable identifier shared across commits.
         /// </summary>
-        public string SessionID
+        public Guid SessionID
         {
             get
             {

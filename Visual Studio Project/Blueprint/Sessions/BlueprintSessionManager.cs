@@ -1,11 +1,7 @@
 ﻿// Copyright (c) 2026 Nikolaos Siatras
 // SPDX-License-Identifier: MIT
 
-using System.Collections.ObjectModel;
-using System.Data;
 using System.Diagnostics;
-using System.Security.Cryptography;
-using System.Text;
 
 namespace Blueprint.Sessions
 {
@@ -14,30 +10,28 @@ namespace Blueprint.Sessions
     /// </summary>
     public abstract class BlueprintSessionManager : IDisposable
     {
-        private const byte FORMAT_VERSION = 1;
-        private const int MAX_CREATION_ATTEMPTS = 3;
-        private static readonly UTF8Encoding fEncoding = new UTF8Encoding(false, true);
-        private static readonly TimeSpan fCleanupInterval = TimeSpan.FromSeconds(30);
         private readonly TimeSpan fSessionTimeout;
         private readonly TimeSpan fRefreshInterval;
-        private readonly CancellationTokenSource fCleanupStop = new CancellationTokenSource();
-        private readonly object fInitializationLock = new object();
-        private Task? fInitialization;
-        private Thread? fCleanupThread;
-        // Working copies check disposal before committing outside the initialization lock.
-        private volatile bool fDisposed;
+        private readonly TimeSpan fCleanupInterval = TimeSpan.FromSeconds(30);
+        private readonly CancellationTokenSource fCleanupCancellationTokenSource;
+        private readonly object fCleanupLock = new object();
+        private Task? fInitializationTask;
+        private Task? fCleanupTask;
+        private bool fDisposed;
 
         /// <summary>
-        /// Configures the idle deadline and minimum time between read renewals.
+        /// Initializes the session manager with the specified idle timeout and refresh interval.
         /// </summary>
-        /// <param name="sessionTimeout">Idle timeout. Defaults to 30 minutes.</param>
-        /// <param name="refreshInterval">Defaults to five minutes, or zero for timeouts of five minutes or less.</param>
-        /// <exception cref="ArgumentOutOfRangeException">The timeout or refresh interval is invalid.</exception>
-        protected BlueprintSessionManager(TimeSpan? sessionTimeout = null, TimeSpan? refreshInterval = null)
+        /// <param name="sessionTimeout">The maximum time a session can remain idle before it expires.</param>
+        /// <param name="refreshInterval">The minimum time between renewals triggered by reads. Use <see cref="TimeSpan.Zero"/> to allow renewal on every read.</param>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// <paramref name="sessionTimeout"/> is zero or negative, or <paramref name="refreshInterval"/> is negative
+        /// or greater than or equal to <paramref name="sessionTimeout"/>.
+        /// </exception>
+        public BlueprintSessionManager(TimeSpan sessionTimeout, TimeSpan refreshInterval)
         {
-            fSessionTimeout = sessionTimeout ?? TimeSpan.FromMinutes(30);
-            TimeSpan defaultInterval = TimeSpan.FromMinutes(5);
-            fRefreshInterval = refreshInterval ?? (fSessionTimeout > defaultInterval ? defaultInterval : TimeSpan.Zero);
+            fSessionTimeout = sessionTimeout;
+            fRefreshInterval = refreshInterval;
 
             if (fSessionTimeout <= TimeSpan.Zero)
             {
@@ -47,410 +41,240 @@ namespace Blueprint.Sessions
             {
                 throw new ArgumentOutOfRangeException(nameof(refreshInterval));
             }
+
+            fCleanupCancellationTokenSource = new CancellationTokenSource();
         }
 
         /// <summary>
-        /// Shares one initialization attempt across callers and starts cleanup once storage is ready.
-        /// Failed attempts can be retried.
+        /// Initializes the session store and starts cleanup once. Concurrent callers share the
+        /// same attempt. A later call can retry if initialization fails.
         /// </summary>
-        /// <param name="cancellationToken">Cancels this caller's wait without canceling other callers.</param>
-        /// <returns>A task that completes when storage and the cleanup thread are ready.</returns>
-        /// <exception cref="ObjectDisposedException">The session manager has been disposed.</exception>
-        /// <exception cref="OperationCanceledException">The caller canceled the wait.</exception>
+        /// <returns>A task that completes when the store is ready and cleanup has started.</returns>
+        /// <exception cref="ObjectDisposedException">The manager has been disposed.</exception>
         /// <exception cref="System.Data.Common.DbException">The provider could not initialize storage.</exception>
-        public Task InitializeAsync(CancellationToken cancellationToken = default)
+        public Task InitializeAsync()
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            lock (fInitializationLock)
+            lock (fCleanupLock)
             {
                 ObjectDisposedException.ThrowIf(fDisposed, this);
-                if (fInitialization == null || fInitialization.IsCanceled || fInitialization.IsFaulted)
+                if (fInitializationTask == null || fInitializationTask.IsFaulted || fInitializationTask.IsCanceled)
                 {
-                    fInitialization = InitializeManagerAsync();
+                    fInitializationTask = InitializeManagerAsync();
                 }
-                return fInitialization.WaitAsync(cancellationToken);
+
+                return fInitializationTask;
             }
         }
 
         /// <summary>
-        /// Reserves an empty session with a new random identifier.
+        /// Prepares the provider's session store for use by this manager.
         /// </summary>
-        /// <param name="cancellationToken">Cancellation of the operation.</param>
-        /// <returns>A disposable working copy of the new session.</returns>
-        /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
-        /// <exception cref="InvalidOperationException">No unique identifier could be reserved.</exception>
-        /// <exception cref="ObjectDisposedException">The session manager has been disposed.</exception>
-        /// <exception cref="System.Data.Common.DbException">Storage failed.</exception>
-        public Task<BlueprintSession> SessionStartAsync(CancellationToken cancellationToken = default)
-        {
-            return SessionStartAsync(null, cancellationToken);
-        }
-
-        /// <summary>
-        /// Opens a working copy. An unrecognized client identifier is never reused for creation.
-        /// </summary>
-        /// <param name="sessionID">Previously issued identifier, or null for a new session.</param>
-        /// <param name="cancellationToken">Cancellation of the operation.</param>
-        /// <returns>The resumed or newly reserved session.</returns>
-        /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
-        /// <exception cref="InvalidOperationException">No unique identifier could be reserved.</exception>
-        /// <exception cref="InvalidDataException">The stored payload is invalid.</exception>
-        /// <exception cref="ObjectDisposedException">The session manager has been disposed.</exception>
-        /// <exception cref="System.Data.Common.DbException">Storage failed.</exception>
-        public async Task<BlueprintSession> SessionStartAsync(string? sessionID, CancellationToken cancellationToken = default)
-        {
-            await InitializeAsync(cancellationToken).ConfigureAwait(false);
-            if (sessionID?.Length == 36 && Guid.TryParseExact(sessionID, "D", out Guid id) && id != Guid.Empty)
-            {
-                (byte[] Data, long Version, DateTime CreatedAtUTC, DateTime ExpiresAtUTC)? loaded =
-                    await LoadSessionAsync(id, cancellationToken).ConfigureAwait(false);
-                if (loaded.HasValue)
-                {
-                    return new BlueprintSession(id.ToString("D"), loaded.Value.CreatedAtUTC, loaded.Value.ExpiresAtUTC,
-                        false, loaded.Value.Version, Deserialize(loaded.Value.Data), CommitAsync);
-                }
-            }
-
-            for (int attempt = 0; attempt < MAX_CREATION_ATTEMPTS; attempt++)
-            {
-                Guid candidate = GenerateSessionID();
-                (DateTime CreatedAtUTC, DateTime ExpiresAtUTC)? created =
-                    await CreateSessionAsync(candidate, cancellationToken).ConfigureAwait(false);
-                if (created.HasValue)
-                {
-                    return new BlueprintSession(candidate.ToString("D"), created.Value.CreatedAtUTC, created.Value.ExpiresAtUTC, true, 0,
-                        ReadOnlyDictionary<string, object>.Empty, CommitAsync);
-                }
-            }
-            throw new InvalidOperationException("Could not reserve a unique session identifier.");
-        }
-
-        /// <summary>
-        /// Revokes the identifier. Older working copies can no longer commit.
-        /// </summary>
-        /// <param name="sessionID">Identifier to revoke.</param>
-        /// <param name="cancellationToken">Cancellation of the operation.</param>
-        /// <returns>False for malformed or missing identifiers, otherwise the deletion result.</returns>
-        /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
-        /// <exception cref="ObjectDisposedException">The session manager has been disposed.</exception>
-        /// <exception cref="System.Data.Common.DbException">Storage failed.</exception>
-        public async Task<bool> SessionDestroyAsync(string sessionID, CancellationToken cancellationToken = default)
-        {
-            ObjectDisposedException.ThrowIf(fDisposed, this);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (sessionID?.Length != 36 || !Guid.TryParseExact(sessionID, "D", out Guid id) || id == Guid.Empty)
-            {
-                return false;
-            }
-            await InitializeAsync(cancellationToken).ConfigureAwait(false);
-            return await DeleteSessionAsync(id, cancellationToken).ConfigureAwait(false);
-        }
-
-        /// <summary>
-        /// Removes sessions whose deadline has been reached.
-        /// </summary>
-        /// <param name="cancellationToken">Cancellation of the operation.</param>
-        /// <returns>The number of deleted records.</returns>
-        /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
-        /// <exception cref="ObjectDisposedException">The session manager has been disposed.</exception>
-        /// <exception cref="System.Data.Common.DbException">Storage failed.</exception>
-        internal async Task<long> DeleteExpiredSessionsAsync(CancellationToken cancellationToken = default)
-        {
-            await InitializeAsync(cancellationToken).ConfigureAwait(false);
-            return await DeleteExpiredSessionsCoreAsync(cancellationToken).ConfigureAwait(false);
-        }
-
-        /// <summary>
-        /// Stops cleanup, cancels any current pass and waits for the background thread to exit.
-        /// </summary>
-        public void Dispose()
-        {
-            Thread? thread;
-            lock (fInitializationLock)
-            {
-                if (fDisposed)
-                {
-                    return;
-                }
-                fDisposed = true;
-                thread = fCleanupThread;
-            }
-
-            try
-            {
-                fCleanupStop.Cancel();
-            }
-            finally
-            {
-                if (thread != null && thread != Thread.CurrentThread)
-                {
-                    thread.Join();
-                }
-                fCleanupStop.Dispose();
-            }
-        }
-
-        /// <summary>
-        /// Prepares the provider's storage. Concurrent managers must be able to initialize the same store.
-        /// </summary>
-        /// <returns>A task that completes when the store is ready.</returns>
+        /// <returns>A task that completes when storage is ready.</returns>
         /// <exception cref="System.Data.Common.DbException">Storage initialization failed.</exception>
         protected abstract Task InitializeStorageAsync();
 
         /// <summary>
-        /// Atomically inserts an empty payload at version zero. Never overwrite another session.
+        /// Reserves a new empty session with a provider-generated identifier.
         /// </summary>
-        /// <param name="sessionID">New random identifier.</param>
-        /// <param name="cancellationToken">Cancellation of the insert.</param>
-        /// <returns>Creation and expiration from the storage clock, or null for a duplicate identifier.</returns>
-        protected abstract Task<(DateTime CreatedAtUTC, DateTime ExpiresAtUTC)?> CreateSessionAsync(
-            Guid sessionID, CancellationToken cancellationToken);
+        /// <param name="cancellationToken">Cancels the request.</param>
+        /// <returns>A new working copy with an identifier already reserved in storage.</returns>
+        /// <exception cref="ObjectDisposedException">The manager has been disposed.</exception>
+        /// <exception cref="OperationCanceledException">The request was canceled.</exception>
+        /// <exception cref="InvalidOperationException">The provider could not reserve a unique identifier.</exception>
+        /// <exception cref="System.Data.Common.DbException">The provider could not create the session.</exception>
+        public abstract Task<BlueprintSession> StartSessionAsync(CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Checks expiration using the storage clock and renews after RefreshInterval in the same call.
-        /// A renewal must preserve the data version and never shorten the deadline.
+        /// Resumes a live session. An empty, missing or expired identifier starts a new session with a fresh ID.
         /// </summary>
-        /// <param name="sessionID">Identifier to look up.</param>
-        /// <param name="cancellationToken">Cancellation of the read.</param>
-        /// <returns>Payload, version, creation and effective expiration in UTC, or null for an absent or expired session.</returns>
-        protected abstract Task<(byte[] Data, long Version, DateTime CreatedAtUTC, DateTime ExpiresAtUTC)?> LoadSessionAsync(
-            Guid sessionID, CancellationToken cancellationToken);
+        /// <param name="sessionID">The identifier previously issued to the host.</param>
+        /// <param name="cancellationToken">Cancels the request.</param>
+        /// <returns>An independent working copy of the resumed or newly created session.</returns>
+        /// <exception cref="ObjectDisposedException">The manager has been disposed.</exception>
+        /// <exception cref="OperationCanceledException">The request was canceled.</exception>
+        /// <exception cref="InvalidOperationException">The provider could not reserve a unique identifier.</exception>
+        /// <exception cref="InvalidDataException">The stored session data is invalid.</exception>
+        /// <exception cref="System.Data.Common.DbException">The provider could not open the session.</exception>
+        public abstract Task<BlueprintSession> StartSessionAsync(Guid sessionID, CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Atomically updates only a matching, unexpired row and advances its version. Never insert on a miss.
+        /// Publishes pending edits from a session opened by this manager. Clean copies skip storage.
         /// </summary>
-        /// <param name="sessionID">Identifier to update.</param>
-        /// <param name="expectedVersion">Required stored version.</param>
-        /// <param name="data">Complete, opaque payload.</param>
+        /// <param name="session">The working copy to save.</param>
+        /// <param name="cancellationToken">Cancels the write.</param>
+        /// <returns>A task that completes when the session reflects the confirmed version and expiration.</returns>
+        /// <exception cref="ArgumentNullException">The session is null.</exception>
+        /// <exception cref="ArgumentException">Another manager opened the working copy.</exception>
+        /// <exception cref="ObjectDisposedException">The manager or session has been disposed.</exception>
+        /// <exception cref="InvalidOperationException">A commit is already in progress.</exception>
+        /// <exception cref="OperationCanceledException">The write was canceled.</exception>
+        /// <exception cref="System.Data.DBConcurrencyException">The stored session changed, expired or was deleted.</exception>
+        /// <exception cref="System.Data.Common.DbException">The provider could not save the session.</exception>
+        public abstract Task CommitSessionAsync(BlueprintSession session, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Deletes the session regardless of its data version.
+        /// </summary>
+        /// <param name="sessionID">The identifier of the session to delete.</param>
+        /// <param name="cancellationToken">Cancels the deletion.</param>
+        /// <returns>True if the session existed and was deleted, otherwise false.</returns>
+        /// <exception cref="ObjectDisposedException">The manager has been disposed.</exception>
+        /// <exception cref="OperationCanceledException">The deletion was canceled.</exception>
+        /// <exception cref="System.Data.Common.DbException">The provider could not delete the session.</exception>
+        public abstract Task<bool> DestroySessionAsync(Guid sessionID, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Creates a working copy bound to the provider that opened it.
+        /// </summary>
+        /// <param name="sessionID">The non-empty identifier stored by the provider.</param>
+        /// <param name="createdAtUTC">Creation time in UTC.</param>
+        /// <param name="expiresAtUTC">Current expiration time in UTC.</param>
+        /// <param name="isNew">Whether this request created the session.</param>
+        /// <param name="dataVersion">The version used to detect conflicting writes.</param>
+        /// <param name="values">Values read from storage.</param>
+        /// <returns>An independent session for the current request.</returns>
+        /// <exception cref="ArgumentNullException">The values collection is null.</exception>
+        /// <exception cref="ArgumentException">The identifier, a key or a value is invalid.</exception>
+        protected BlueprintSession CreateWorkingCopy(Guid sessionID, DateTime createdAtUTC, DateTime expiresAtUTC, bool isNew, long dataVersion, IReadOnlyDictionary<string, object> values)
+        {
+            return new BlueprintSession(this, sessionID, createdAtUTC, expiresAtUTC, isNew, dataVersion, values);
+        }
+
+        /// <summary>
+        /// Saves a complete snapshot only if the stored version still matches.
+        /// </summary>
+        /// <param name="sessionID">Identifier of the session to update.</param>
+        /// <param name="expectedVersion">Version read from storage.</param>
+        /// <param name="values">Values to publish together.</param>
         /// <param name="cancellationToken">Cancellation of the write.</param>
-        /// <returns>The stored version and UTC deadline, or null when the row changed, expired or was deleted.</returns>
-        protected abstract Task<(long DataVersion, DateTime ExpiresAtUTC)?> CommitSessionAsync(
-            Guid sessionID, long expectedVersion, byte[] data, CancellationToken cancellationToken);
+        /// <returns>The version and UTC expiration confirmed by storage.</returns>
+        /// <exception cref="System.Data.DBConcurrencyException">The session changed, expired or was deleted.</exception>
+        protected internal delegate Task<(long DataVersion, DateTime ExpiresAtUTC)> CommitHandler(Guid sessionID, long expectedVersion, IReadOnlyDictionary<string, object> values, CancellationToken cancellationToken);
 
         /// <summary>
-        /// Deletes a row by identifier regardless of its version.
+        /// Runs the provider's write against a snapshot and updates the working copy only on success.
         /// </summary>
-        /// <param name="sessionID">Identifier to delete.</param>
-        /// <param name="cancellationToken">Cancellation of the deletion.</param>
-        /// <returns>True if the row existed.</returns>
-        protected abstract Task<bool> DeleteSessionAsync(Guid sessionID, CancellationToken cancellationToken);
+        /// <param name="session">A working copy opened by this manager.</param>
+        /// <param name="commit">The provider's conditional write.</param>
+        /// <param name="cancellationToken">Cancels the write.</param>
+        /// <returns>A task that completes after pending edits have been published.</returns>
+        /// <exception cref="ArgumentNullException">The session or callback is null.</exception>
+        /// <exception cref="ArgumentException">Another manager opened the working copy.</exception>
+        /// <exception cref="ObjectDisposedException">The manager or session has been disposed.</exception>
+        /// <exception cref="InvalidOperationException">A commit is already in progress.</exception>
+        /// <exception cref="OperationCanceledException">The write was canceled.</exception>
+        /// <exception cref="System.Data.DBConcurrencyException">The stored session changed, expired or was deleted.</exception>
+        /// <exception cref="System.Data.Common.DbException">The provider could not save the session.</exception>
+        protected Task CommitChangesAsync(BlueprintSession session, CommitHandler commit, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(session);
+            ArgumentNullException.ThrowIfNull(commit);
+            if (session.Manager != this)
+            {
+                throw new ArgumentException("Commit the session with the manager that opened it.", nameof(session));
+            }
+
+            lock (fCleanupLock)
+            {
+                ObjectDisposedException.ThrowIf(fDisposed, this);
+            }
+
+            return session.CommitChangesAsync(commit, cancellationToken);
+        }
 
         /// <summary>
-        /// Deletes rows that reached their deadline according to the storage clock.
+        /// Starts cleanup only after the provider has successfully initialized storage.
         /// </summary>
-        /// <param name="cancellationToken">Cancellation of the cleanup.</param>
-        /// <returns>Number of deleted rows.</returns>
-        protected abstract Task<long> DeleteExpiredSessionsCoreAsync(CancellationToken cancellationToken);
-
-        /// <summary>
-        /// Prepares storage before starting the manager's single cleanup thread.
-        /// </summary>
-        /// <returns>The shared initialization attempt.</returns>
-        /// <exception cref="ObjectDisposedException">Shutdown began while storage was initializing.</exception>
+        /// <returns>The shared initialization task.</returns>
+        /// <exception cref="ObjectDisposedException">The manager was disposed during initialization.</exception>
         /// <exception cref="System.Data.Common.DbException">Storage initialization failed.</exception>
         private async Task InitializeManagerAsync()
         {
             await InitializeStorageAsync().ConfigureAwait(false);
-            lock (fInitializationLock)
+            StartCleanup();
+        }
+
+        /// <summary>
+        /// Starts a single cleanup loop. Call this after the session store is ready.
+        /// </summary>
+        /// <exception cref="ObjectDisposedException">The manager has been disposed.</exception>
+        protected void StartCleanup()
+        {
+            lock (fCleanupLock)
             {
                 ObjectDisposedException.ThrowIf(fDisposed, this);
-                Thread thread = new Thread(CleanupLoop)
+                if (fCleanupTask == null)
                 {
-                    IsBackground = true,
-                    Name = "Blueprint session cleanup"
-                };
-                // Lazy initialization can run inside a request. Do not retain its execution context.
-                thread.UnsafeStart();
-                fCleanupThread = thread;
+                    // Initialization may run inside a request. Avoid retaining its execution context.
+                    using (ExecutionContext.SuppressFlow())
+                    {
+                        fCleanupTask = CleanupLoopAsync(fCleanupCancellationTokenSource.Token);
+                    }
+                }
             }
         }
 
         /// <summary>
-        /// Waits between passes and serializes asynchronous cleanup on the dedicated background thread.
+        /// Waits before the first cleanup and after each completed pass.
         /// </summary>
-        private void CleanupLoop()
+        /// <param name="cancellationToken">Stops the delay or the current cleanup pass.</param>
+        /// <returns>A task that completes when cleanup stops.</returns>
+        private async Task CleanupLoopAsync(CancellationToken cancellationToken)
         {
-            CancellationToken stop = fCleanupStop.Token;
-            while (!stop.IsCancellationRequested && !stop.WaitHandle.WaitOne(fCleanupInterval))
+            while (!cancellationToken.IsCancellationRequested)
             {
                 try
                 {
-                    // Only this dedicated thread waits for SQL. The next delay starts after completion.
-                    DeleteExpiredSessionsAsync(stop).GetAwaiter().GetResult();
+                    await Task.Delay(fCleanupInterval, cancellationToken).ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    // Call the DeleteExpiredSessionsCoreAsync
+                    await DeleteExpiredSessionsCoreAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    return;
                 }
                 catch (Exception exception)
                 {
-                    if (stop.IsCancellationRequested)
-                    {
-                        return;
-                    }
                     Trace.TraceError("Session cleanup failed. The next pass will retry. {0}", exception);
                 }
             }
         }
 
         /// <summary>
-        /// Connects the working copy's commit delegate to the provider's conditional write.
+        /// Deletes expired sessions from the underlying store.
         /// </summary>
-        /// <param name="sessionID">Session identifier issued by this manager.</param>
-        /// <param name="expectedVersion">Version observed by the caller.</param>
-        /// <param name="values">Values to publish together.</param>
-        /// <param name="cancellationToken">Cancellation of the write.</param>
-        /// <returns>The next version and renewed deadline.</returns>
-        /// <exception cref="DBConcurrencyException">The row changed, expired or was deleted.</exception>
-        /// <exception cref="OperationCanceledException">The write was canceled.</exception>
-        private async Task<(long DataVersion, DateTime ExpiresAtUTC)> CommitAsync(string sessionID, long expectedVersion,
-            IReadOnlyDictionary<string, object> values, CancellationToken cancellationToken)
-        {
-            ObjectDisposedException.ThrowIf(fDisposed, this);
-            byte[] data = Serialize(values);
-            (long DataVersion, DateTime ExpiresAtUTC)? committed =
-                await CommitSessionAsync(Guid.ParseExact(sessionID, "D"), expectedVersion, data, cancellationToken).ConfigureAwait(false);
-            if (!committed.HasValue)
-            {
-                throw new DBConcurrencyException("The session changed, expired or was destroyed. Reload before applying further changes.");
-            }
-            return committed.Value;
-        }
+        /// <param name="cancellationToken">Cancels the cleanup operation.</param>
+        /// <returns>The number of deleted sessions.</returns>
+        /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
+        protected abstract Task<long> DeleteExpiredSessionsCoreAsync(CancellationToken cancellationToken);
 
         /// <summary>
-        /// Generates a random identifier that fits a SQL Server uniqueidentifier.
+        /// Cancels cleanup and waits for any active pass to finish before releasing resources.
         /// </summary>
-        /// <returns>A new identifier with 128 random bits.</returns>
-        private static Guid GenerateSessionID()
+        public void Dispose()
         {
-            return new Guid(RandomNumberGenerator.GetBytes(16));
-        }
-
-        /// <summary>
-        /// Encodes the format version followed by key, type and value records.
-        /// </summary>
-        /// <param name="values">Values from the working copy.</param>
-        /// <returns>Binary data, or an empty array for an empty session.</returns>
-        /// <exception cref="InvalidDataException">A value has no supported encoding.</exception>
-        /// <exception cref="EncoderFallbackException">A string contains invalid UTF-16.</exception>
-        private static byte[] Serialize(IReadOnlyDictionary<string, object> values)
-        {
-            if (values.Count == 0)
+            Task? cleanupTask;
+            lock (fCleanupLock)
             {
-                return Array.Empty<byte>();
-            }
-
-            using (MemoryStream stream = new MemoryStream())
-            {
-                using (BinaryWriter writer = new BinaryWriter(stream, fEncoding, leaveOpen: true))
+                if (fDisposed)
                 {
-                    writer.Write(FORMAT_VERSION);
-                    foreach (KeyValuePair<string, object> pair in values)
-                    {
-                        writer.Write(pair.Key);
-                        switch (pair.Value)
-                        {
-                            case string text:
-                                writer.Write((byte)TypeCode.String);
-                                writer.Write(text);
-                                break;
-                            case int number:
-                                writer.Write((byte)TypeCode.Int32);
-                                writer.Write(number);
-                                break;
-                            case long largeNumber:
-                                writer.Write((byte)TypeCode.Int64);
-                                writer.Write(largeNumber);
-                                break;
-                            case bool flag:
-                                writer.Write((byte)TypeCode.Boolean);
-                                writer.Write(flag);
-                                break;
-                            case decimal amount:
-                                writer.Write((byte)TypeCode.Decimal);
-                                writer.Write(amount);
-                                break;
-                            default:
-                                throw new InvalidDataException("Unsupported session value type.");
-                        }
-                    }
+                    return;
                 }
-                return stream.ToArray();
-            }
-        }
 
-        /// <summary>
-        /// Restores exact types and rejects invalid records before returning the working copy.
-        /// </summary>
-        /// <param name="data">Payload returned by the provider.</param>
-        /// <returns>Case-sensitive session values.</returns>
-        /// <exception cref="InvalidDataException">The format or contents are invalid.</exception>
-        private static IReadOnlyDictionary<string, object> Deserialize(byte[] data)
-        {
-            if (data.Length == 0)
-            {
-                return ReadOnlyDictionary<string, object>.Empty;
+                fDisposed = true;
+                cleanupTask = fCleanupTask;
             }
 
-            Dictionary<string, object> values = new Dictionary<string, object>(StringComparer.Ordinal);
+            // Cancellation callbacks must run outside the lifecycle lock.
             try
             {
-                using (MemoryStream stream = new MemoryStream(data, writable: false))
-                {
-                    using (BinaryReader reader = new BinaryReader(stream, fEncoding))
-                    {
-                        if (reader.ReadByte() != FORMAT_VERSION)
-                        {
-                            throw new InvalidDataException("Unsupported session format.");
-                        }
-                        while (stream.Position < stream.Length)
-                        {
-                            string key = reader.ReadString();
-                            object value;
-                            switch ((TypeCode)reader.ReadByte())
-                            {
-                                case TypeCode.String:
-                                    value = reader.ReadString();
-                                    break;
-                                case TypeCode.Int32:
-                                    value = reader.ReadInt32();
-                                    break;
-                                case TypeCode.Int64:
-                                    value = reader.ReadInt64();
-                                    break;
-                                case TypeCode.Boolean:
-                                    byte flag = reader.ReadByte();
-                                    if (flag > 1)
-                                    {
-                                        throw new InvalidDataException("Invalid Boolean value.");
-                                    }
-                                    value = flag == 1;
-                                    break;
-                                case TypeCode.Decimal:
-                                    value = reader.ReadDecimal();
-                                    break;
-                                default:
-                                    throw new InvalidDataException("Unknown session value type.");
-                            }
-                            if (string.IsNullOrWhiteSpace(key) || !values.TryAdd(key, value))
-                            {
-                                throw new InvalidDataException("Missing or duplicate session key.");
-                            }
-                        }
-                    }
-                }
+                fCleanupCancellationTokenSource.Cancel();
+                cleanupTask?.GetAwaiter().GetResult();
             }
-            catch (Exception exception) when (exception is IOException or FormatException or ArgumentException)
+            finally
             {
-                throw new InvalidDataException("Invalid session payload.", exception);
-            }
-            return values;
-        }
-
-        /// <summary>
-        /// Fixed thirty-second delay before the first cleanup and between completed passes.
-        /// </summary>
-        public TimeSpan CleanupInterval
-        {
-            get
-            {
-                return fCleanupInterval;
+                fCleanupCancellationTokenSource.Dispose();
             }
         }
 
