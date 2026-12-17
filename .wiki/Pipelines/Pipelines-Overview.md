@@ -47,7 +47,7 @@ public sealed class SortNamesStep : BlueprintPipelineStep<List<string>>
 
 The example prints `apple, pear`. Use a reference type for `T` when steps need to share changes. A value type is passed by value.
 
-Call `AddStep` during setup. The first run with a valid context closes registration, even for an empty pipeline. Later calls to `AddStep` throw `InvalidOperationException`. A null step or context throws `ArgumentNullException`.
+Call `AddStep` before or between runs. If a run is in progress, `AddStep` waits synchronously until all active runs finish, including runs that fail or are canceled. The new step runs on subsequent calls to `RunAsync`. A null step or context throws `ArgumentNullException`.
 
 ## Handle step failures
 
@@ -59,6 +59,8 @@ By default, `RunAsync` stops and propagates the first exception. To handle a fai
 - An `OperationCanceledException` always ends the run without invoking the callback.
 
 ## Concurrent runs
+
+A step or its error handler cannot call `AddStep` on the same running pipeline. This would wait for its own execution to finish, so `AddStep` throws `InvalidOperationException`. Register the step after awaiting the run instead.
 
 Different calls to `RunAsync` can overlap. They share the registered step instances and error handler. Keep request-specific data in a separate context for each run and use local variables inside the steps.
 

@@ -10,9 +10,10 @@ namespace Blueprint.Pipelines
     public sealed class BlueprintPipeline<T>
     {
         private readonly List<BlueprintPipelineStep<T>> fSteps = new List<BlueprintPipelineStep<T>>();
-        private readonly object fRegistrationLock = new object();
+        private readonly object fStepsLock = new object();
+        private readonly AsyncLocal<bool> fIsExecutingStep = new AsyncLocal<bool>();
         private readonly Func<BlueprintPipelineStep<T>, Exception, bool>? fContinueOnError;
-        private bool fIsRegistrationClosed;
+        private int fActiveRuns;
 
         /// <summary>
         /// Creates an empty pipeline that stops on the first failure unless the caller handles it.
@@ -24,20 +25,26 @@ namespace Blueprint.Pipelines
         }
 
         /// <summary>
-        /// Appends a step before the first run starts.
+        /// Waits for active runs to finish, then appends the step for subsequent runs.
         /// </summary>
         /// <param name="step">The step instance shared by all runs of this pipeline.</param>
         /// <exception cref="ArgumentNullException">The step is null.</exception>
-        /// <exception cref="InvalidOperationException">The pipeline has already started its first run.</exception>
+        /// <exception cref="InvalidOperationException">A step or its error handler tried to register a step on its own running pipeline.</exception>
         public void AddStep(BlueprintPipelineStep<T> step)
         {
             ArgumentNullException.ThrowIfNull(step);
 
-            lock (fRegistrationLock)
+            lock (fStepsLock)
             {
-                if (fIsRegistrationClosed)
+                while (fActiveRuns > 0)
                 {
-                    throw new InvalidOperationException("Steps must be registered before the first pipeline run.");
+                    // A step cannot wait for its own run to finish.
+                    if (fIsExecutingStep.Value)
+                    {
+                        throw new InvalidOperationException("A running step cannot add steps to its own pipeline.");
+                    }
+
+                    Monitor.Wait(fStepsLock);
                 }
 
                 fSteps.Add(step);
@@ -45,7 +52,7 @@ namespace Blueprint.Pipelines
         }
 
         /// <summary>
-        /// Closes registration and awaits each step in order. Separate runs can execute concurrently.
+        /// Awaits each step in order. Separate runs can execute concurrently.
         /// </summary>
         /// <param name="context">The context passed to every step in this run.</param>
         /// <returns>A task that completes when all steps have finished or their failures have been handled.</returns>
@@ -56,23 +63,40 @@ namespace Blueprint.Pipelines
         {
             ArgumentNullException.ThrowIfNull(context);
 
-            // Close registration under the same lock as AddStep so all runs can read the list without holding the lock.
-            lock (fRegistrationLock)
+            // Count runs under the lock so no thread needs to hold it across an await.
+            lock (fStepsLock)
             {
-                fIsRegistrationClosed = true;
+                fActiveRuns++;
             }
 
-            foreach (BlueprintPipelineStep<T> step in fSteps)
+            bool previousContext = fIsExecutingStep.Value;
+            fIsExecutingStep.Value = true;
+            try
             {
-                try
+                foreach (BlueprintPipelineStep<T> step in fSteps)
                 {
-                    await step.RunAsync(context).ConfigureAwait(false);
-                }
-                catch (Exception exception) when (exception is not OperationCanceledException && fContinueOnError != null)
-                {
-                    if (!fContinueOnError(step, exception))
+                    try
                     {
-                        throw;
+                        await step.RunAsync(context).ConfigureAwait(false);
+                    }
+                    catch (Exception exception) when (exception is not OperationCanceledException && fContinueOnError != null)
+                    {
+                        if (!fContinueOnError(step, exception))
+                        {
+                            throw;
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                fIsExecutingStep.Value = previousContext;
+                lock (fStepsLock)
+                {
+                    fActiveRuns--;
+                    if (fActiveRuns == 0)
+                    {
+                        Monitor.PulseAll(fStepsLock);
                     }
                 }
             }
