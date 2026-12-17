@@ -67,6 +67,12 @@ This manual describes the consumer API available in this repository. Examples ta
 
 <sub>[Full index](Sessions/Sessions.md)</sub>
 
+## Blueprint Pipelines
+
+- [Run a pipeline](Pipelines/Pipelines-Overview.md) explains how to register asynchronous steps, pass a shared context and handle failures.
+
+<sub>[Full index](Pipelines/Pipelines.md)</sub>
+
 ## Blueprint Background Tasks
 
 - [Background Tasks](BackgroundTasks.md): register work, use interval or daily schedules, and control execution.
