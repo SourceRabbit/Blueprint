@@ -69,7 +69,7 @@ This manual describes the consumer API available in this repository. Examples ta
 
 ## Blueprint Pipelines
 
-- [Run a pipeline](Pipelines/Pipelines-Overview.md) explains how to register asynchronous steps, pass a shared context and handle failures.
+- [Run a pipeline](Pipelines/Pipelines-Overview.md) explains how to register synchronous steps, pass a shared context and handle failures.
 
 <sub>[Full index](Pipelines/Pipelines.md)</sub>
 
